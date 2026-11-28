@@ -389,6 +389,14 @@ class PersonsMixin:
         self._refresh_persons()
 
     @Slot()
+    def _on_manage_person_fields(self) -> None:
+        """Tools menu: rename / reorder / delete custom person fields."""
+        from app.ui.dialogs.person_fields_dialog import PersonFieldsDialog
+
+        PersonFieldsDialog(parent=self).exec()
+        self._refresh_persons()
+
+    @Slot()
     def _on_person_info(self) -> None:
         if self._current_person_id is None:
             return
