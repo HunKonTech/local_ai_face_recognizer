@@ -60,6 +60,8 @@ STRINGS = {
     "ts_edit_relationships": {"en": "Edit relationships…", "hu": "Kapcsolatok szerkesztése…"},
     "ts_collapse":         {"en": "Collapse branch", "hu": "Ág összecsukása"},
     "ts_expand":           {"en": "Expand branch", "hu": "Ág kibontása"},
+    "ts_collapse_ancestors": {"en": "Hide ancestors", "hu": "Ősök elrejtése"},
+    "ts_expand_ancestors": {"en": "Show ancestors", "hu": "Ősök megjelenítése"},
     "ts_hide_person":      {"en": "Hide from view", "hu": "Elrejtés a nézetből"},
     "ts_set_root":         {"en": "Use as root", "hu": "Legyen ő a gyökér"},
     "ts_person_fields":    {"en": "Fields for this person", "hu": "Mezők ennél a személynél"},

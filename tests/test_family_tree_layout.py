@@ -181,3 +181,18 @@ def test_satellite_sits_next_to_anchor_and_keeps_family_order():
         assert before == after
     for p in base:
         assert abs(((pos[p][0] - base_x[p]) / 120) - round((pos[p][0] - base_x[p]) / 120)) < 1e-6
+
+
+def test_siblings_ordered_oldest_left_even_when_married():
+    f = Family()
+    f.add(1, 0); f.add(2, 0); f.marry(1, 2)
+    births = {10: "1960", 11: "1950", 12: "1970", 13: "1955"}
+    for pid, born in births.items():
+        f.add(pid, 1, parents=(1, 2), name=f"z{pid}")
+        f.nodes[pid].birth_date = born
+    f.add(50, 1); f.marry(12, 50)  # youngest has an in-law spouse
+    f.add(51, 1); f.marry(11, 51)  # oldest too
+    f.add(60, 2, parents=(12, 50))
+    pos = compute_layout(f.nodes.values(), box_w=BOX_W, gap=GAP)
+    order = sorted(births, key=lambda p: pos[p][0])
+    assert order == sorted(births, key=births.get)

@@ -24,14 +24,15 @@ class _InteractionMixin:
                 return pid
         return None
 
-    def _badge_at(self, view_pos) -> Optional[int]:
-        """Person whose collapse badge is under *view_pos*, if any."""
-        if not self._badge_items or not self._show_markers:
+    def _badge_at(self, view_pos, *, up: bool = False) -> Optional[int]:
+        """Person whose collapse badge (ancestor badge if *up*) is under *view_pos*."""
+        items = self._up_badge_items if up else self._badge_items
+        if not items or not self._show_markers:
             return None
         scene_pos = self.mapToScene(view_pos)
         sx, sy = scene_pos.x(), scene_pos.y()
         size = self.BADGE
-        for pid, badge in self._badge_items.items():
+        for pid, badge in items.items():
             bx, by = badge.x(), badge.y()
             if bx - 2 <= sx <= bx + size + 2 and by - 2 <= sy <= by + size + 2:
                 return pid
@@ -70,15 +71,33 @@ class _InteractionMixin:
         event.acceptProposedAction()
 
     def mousePressEvent(self, event) -> None:
-        badge = self._badge_at(event.position().toPoint())
-        if badge is not None and event.button() == Qt.LeftButton:
-            self.collapse_toggled.emit(badge)
-            event.accept()
-            return
+        pos = event.position().toPoint()
+        if event.button() == Qt.LeftButton:
+            badge = self._badge_at(pos)
+            if badge is not None:
+                self.collapse_toggled.emit(badge)
+                event.accept()
+                return
+            badge = self._badge_at(pos, up=True)
+            if badge is not None:
+                self.ancestors_toggled.emit(badge)
+                event.accept()
+                return
         pid = self._pid_at(event.position().toPoint())
         if pid is not None:
             self.person_selected.emit(pid)
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        super().mouseMoveEvent(event)
+        if event.buttons() != Qt.NoButton:
+            return
+        pos = event.position().toPoint()
+        over = self._badge_at(pos) is not None or self._badge_at(pos, up=True) is not None
+        if over != self._pointer_cursor:
+            self._pointer_cursor = over
+            # Clickable icon: pointing hand; elsewhere the drag-pan hand.
+            self.viewport().setCursor(Qt.PointingHandCursor if over else Qt.OpenHandCursor)
 
     def mouseDoubleClickEvent(self, event) -> None:
         pid = self._pid_at(event.position().toPoint())

@@ -105,12 +105,15 @@ class _NodeBoxMixin:
         self._node_items[node.person_id] = group
         if pid in self._collapsible:
             self._add_badge(pid, x, y + box_h)
+        if pid in self._up_collapsible:
+            self._add_badge(pid, x, y, up=True)
 
     # Badge geometry (scene units), centred under the box's bottom edge.
     BADGE = 16
 
-    def _add_badge(self, pid: int, x: float, bottom: float) -> None:
-        collapsed = pid in self._collapsed
+    def _add_badge(self, pid: int, x: float, bottom: float, *, up: bool = False) -> None:
+        """+/- badge centred on the box edge at *bottom* (top edge if *up*)."""
+        collapsed = pid in (self._up_collapsed if up else self._collapsed)
         badge = QGraphicsItemGroup()
         bx = x + self.BOX_W / 2 - self.BADGE / 2
         circle = QGraphicsEllipseItem(0, 0, self.BADGE, self.BADGE)
@@ -129,7 +132,7 @@ class _NodeBoxMixin:
         badge.setZValue(4)
         badge.setVisible(self._show_markers)
         self._scene.addItem(badge)
-        self._badge_items[pid] = badge
+        (self._up_badge_items if up else self._badge_items)[pid] = badge
 
     def _lines_for(self, node) -> list[tuple[str, str]]:
         """Box text lines: ``[(text, "name" | "line")]``."""
