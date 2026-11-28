@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsRectItem, QGraphicsSimpleTextItem
 
@@ -11,6 +12,7 @@ from app.ui.widgets.family_tree.geometry import _bus_tracks, _marriage_label
 from app.ui.widgets.family_tree.style import (
     _ANCESTOR_BORDER,
     _DESCENDANT_BORDER,
+    _FRIEND_LINE,
     _LINE,
     _SPOUSE_BORDER,
     _TEXT,
@@ -20,8 +22,11 @@ from app.ui.widgets.family_tree.style import (
 class _ConnectorsMixin:
     """Draws and recolours connector lines; state lives on the view."""
 
-    def _center(self, x: float, y: float) -> tuple[float, float]:
-        return x + self.BOX_W / 2, y + self.BOX_H / 2
+    def _center(self, x: float, y: float, h: float | None = None) -> tuple[float, float]:
+        return x + self.BOX_W / 2, y + (self.BOX_H if h is None else h) / 2
+
+    def _center_of(self, pid: int, positions) -> tuple[float, float]:
+        return self._center(*positions[pid], self._box_h.get(pid, self.BOX_H))
 
     def _draw_connectors(self, graph, positions, focus_id) -> None:
         # _connector_items: list of dicts describing each drawn line + enough
@@ -49,9 +54,10 @@ class _ConnectorsMixin:
                     lx, ly, rx, ry = x, y, sx, sy
                 else:
                     lx, ly, rx, ry = sx, sy, x, y
+                half = self._box_h.get(pid, self.BOX_H) / 2
                 item = self._add_line_path([
-                    (lx + self.BOX_W, ly + self.BOX_H / 2),
-                    (rx, ry + self.BOX_H / 2),
+                    (lx + self.BOX_W, ly + half),
+                    (rx, ry + half),
                 ])
                 self._connector_items.append(
                     {"item": item, "kind": "spouse", "pair": frozenset([pid, spouse])}
@@ -61,7 +67,7 @@ class _ConnectorsMixin:
                 label = _marriage_label(*graph.marriage(pid, spouse))
                 if label:
                     mid_x = (lx + self.BOX_W + rx) / 2
-                    line_y = (ly + ry) / 2 + self.BOX_H / 2
+                    line_y = (ly + ry) / 2 + half
                     self._add_edge_label(mid_x, line_y, label)
 
         # --- Parent → children: group siblings by their canonical couple so they
@@ -102,11 +108,13 @@ class _ConnectorsMixin:
             parents_in_pos = sorted(p for p in parent_ids_fs if p in positions)
             if not parents_in_pos:
                 continue
-            parent_centers = [self._center(*positions[p]) for p in parents_in_pos]
+            parent_centers = [self._center_of(p, positions) for p in parents_in_pos]
             # Horizontal midpoint between the parents (or single parent).
             drop_x = sum(c[0] for c in parent_centers) / len(parent_centers)
             # Bottom edge of the parents' row.
-            py = max(c[1] for c in parent_centers) + self.BOX_H / 2
+            py = max(
+                positions[p][1] + self._box_h.get(p, self.BOX_H) for p in parents_in_pos
+            )
             children_sorted = sorted(children, key=lambda c: positions[c][0])
             child_x = {
                 c: positions[c][0] + self.BOX_W / 2 for c in children_sorted
@@ -180,6 +188,42 @@ class _ConnectorsMixin:
                     {"item": item, "kind": "group", "group": gidx,
                      "role": "childdrop", "child": child_id}
                 )
+
+    def _draw_friend_lines(self, graph, positions) -> None:
+        """Dashed friend -> anchor links (excluded from lineage recolouring).
+
+        Same row: a horizontal segment at 1/3 box height (clear of the spouse
+        line at 1/2). Different rows: an elbow from the friend's top/bottom.
+        """
+        self._friend_items = []
+        for friend, anchor in getattr(graph, "friend_edges", None) or ():
+            if friend not in positions or anchor not in positions:
+                continue
+            fx, fy = positions[friend]
+            ax, ay = positions[anchor]
+            fh = self._box_h.get(friend, self.BOX_H)
+            ah = self._box_h.get(anchor, self.BOX_H)
+            if abs(fy - ay) < 0.5:
+                y = fy + fh / 3
+                if fx < ax:
+                    pts = [(fx + self.BOX_W, y), (ax, y)]
+                else:
+                    pts = [(fx, y), (ax + self.BOX_W, y)]
+            else:
+                fcx, acx = fx + self.BOX_W / 2, ax + self.BOX_W / 2
+                if fy < ay:
+                    start, end = (fcx, fy + fh), (acx, ay)
+                else:
+                    start, end = (fcx, fy), (acx, ay + ah)
+                mid = (start[1] + end[1]) / 2
+                pts = [start, (start[0], mid), (end[0], mid), end]
+            item = self._add_line_path(pts)
+            pen = QPen(_FRIEND_LINE)
+            pen.setWidth(2)
+            pen.setStyle(Qt.DashLine)
+            item.setPen(pen)
+            item.setZValue(-4)
+            self._friend_items.append(item)
 
     def _add_edge_label(self, cx: float, cy: float, text: str) -> None:
         """Draw a small white-backed text tag centred on (cx, cy).
