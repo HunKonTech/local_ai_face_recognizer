@@ -12,6 +12,7 @@ mutates relationships directly. Rendering uses the in-memory
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Optional
 
@@ -55,6 +56,20 @@ def _vline() -> QFrame:
     # would collapse to nothing: give it the height of a toolbar button.
     f.setMinimumHeight(22)
     return f
+
+
+log = logging.getLogger(__name__)
+
+_FRIENDS_KEY = "family_tree/show_friends"
+
+
+def _show_friends_setting() -> bool:
+    try:
+        from app.app_settings import app_qsettings
+
+        return bool(app_qsettings().value(_FRIENDS_KEY, False, type=bool))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class FamilyTreePanel(QWidget):
@@ -105,6 +120,11 @@ class FamilyTreePanel(QWidget):
         self._non_members_check.setChecked(True)
         self._non_members_check.toggled.connect(self.refresh)
         controls.addWidget(self._non_members_check)
+        # Friends from family codes (C81B -> C81), off / everyone; remembered.
+        self._friends_check = QCheckBox()
+        self._friends_check.setChecked(_show_friends_setting())
+        self._friends_check.toggled.connect(self._on_friends_toggled)
+        controls.addWidget(self._friends_check)
         controls.addWidget(_vline())
         self._regenerate_btn = QPushButton()
         self._regenerate_btn.clicked.connect(self._on_regenerate)
@@ -250,6 +270,8 @@ class FamilyTreePanel(QWidget):
         self._choose_root_btn.setText(t("ft_choose_root"))
         self._whole_tree_btn.setText(t("ft_show_whole"))
         self._non_members_check.setText(t("ft_show_non_members"))
+        self._friends_check.setText(t("ft_show_friends"))
+        self._friends_check.setToolTip(t("ft_show_friends_tip"))
         self._regenerate_btn.setText(t("ft_regenerate"))
         self._regenerate_btn.setToolTip(t("ft_regenerate_tip"))
         self._refresh_btn.setText(t("ft_refresh"))
@@ -338,6 +360,15 @@ class FamilyTreePanel(QWidget):
     # Refresh / rendering
     # ------------------------------------------------------------------
 
+    def _on_friends_toggled(self, checked: bool) -> None:
+        try:
+            from app.app_settings import app_qsettings
+
+            app_qsettings().setValue(_FRIENDS_KEY, bool(checked))
+        except Exception:  # noqa: BLE001
+            log.exception("Could not store the friends setting")
+        self.refresh()
+
     def refresh(self) -> None:
         selected = self._selected_id
         include_non_members = self._non_members_check.isChecked()
@@ -363,6 +394,10 @@ class FamilyTreePanel(QWidget):
                         self._root_id, include_non_members=include_non_members
                     )
 
+        if self._friends_check.isChecked():
+            from app.services.tree_view_service import apply_friends
+
+            apply_friends(graph, graph, "all")
         self._graph = graph
         self._tree.set_graph(graph, focus_id=self._root_id, selected_id=selected)
 
@@ -501,8 +536,7 @@ class FamilyTreePanel(QWidget):
         if self._selected_id is None:
             return
         person_id = self._selected_id
-        from app.services.person_service import PersonService
-        from app.ui.dialogs.person_info_dialog import PersonInfoDialog
+        from app.ui.dialogs.person_info_dialog import PersonInfoDialog, save_person_dialog
 
         with session_scope() as session:
             person = session.get(Person, person_id)
@@ -513,23 +547,7 @@ class FamilyTreePanel(QWidget):
             return
         try:
             with session_scope() as session:
-                PersonService(session).update_person(
-                    person_id,
-                    gender=dlg.gender(),
-                    family_code=dlg.family_code(),
-                    external_family_code=dlg.external_family_code(),
-                    name_prefix=dlg.name_prefix(),
-                    last_name=dlg.last_name(),
-                    first_name=dlg.first_name(),
-                    second_name=dlg.second_name(),
-                    nickname=dlg.nickname(),
-                    married_name=dlg.married_name(),
-                    birth_place=dlg.birth_place(),
-                    birth_date=dlg.birth_date(),
-                    death_place=dlg.death_place(),
-                    death_date=dlg.death_date(),
-                    notes=dlg.notes(),
-                )
+                save_person_dialog(person_id, dlg, session)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, t("ft_edit_person"), str(exc))
             return

@@ -367,6 +367,12 @@ class Person(Base):
         back_populates="person",
         cascade="all, delete-orphan",
     )
+    field_values: Mapped[List["PersonFieldValue"]] = relationship(
+        "PersonFieldValue",
+        back_populates="person",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     def __repr__(self) -> str:
         return f"<Person id={self.id} name={self.name!r}>"
@@ -428,6 +434,117 @@ class PersonGroupMembership(Base):
 
     def __repr__(self) -> str:
         return f"<PersonGroupMembership person={self.person_id} group={self.group_id}>"
+
+
+# ---------------------------------------------------------------------------
+# Custom person fields (user-defined, EAV)
+# ---------------------------------------------------------------------------
+
+PERSON_FIELD_TYPES = ("text", "long_text", "date")
+
+
+class PersonFieldDefinition(Base):
+    """A user-defined person field, e.g. "Foglalkozás".
+
+    ``label`` is unique ignoring case (NOCASE index; the service also folds
+    non-ASCII case and surrounding whitespace). ``field_type`` is one of
+    :data:`PERSON_FIELD_TYPES`; ``date`` values are flexible strings like
+    ``Person.birth_date``.
+    """
+
+    __tablename__ = "person_field_definitions"
+    __table_args__ = (
+        Index("ux_person_field_definitions_label", "label", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    label: Mapped[str] = mapped_column(String(255, collation="NOCASE"), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    values: Mapped[List["PersonFieldValue"]] = relationship(
+        "PersonFieldValue",
+        back_populates="definition",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    def __repr__(self) -> str:
+        return f"<PersonFieldDefinition id={self.id} label={self.label!r}>"
+
+
+class PersonFieldValue(Base):
+    """One person's value for one :class:`PersonFieldDefinition`."""
+
+    __tablename__ = "person_field_values"
+    __table_args__ = (Index("ix_person_field_values_field_id", "field_id"),)
+
+    person_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("persons.id", ondelete="CASCADE"), primary_key=True
+    )
+    field_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("person_field_definitions.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    person: Mapped["Person"] = relationship("Person", back_populates="field_values")
+    definition: Mapped["PersonFieldDefinition"] = relationship(
+        "PersonFieldDefinition", back_populates="values"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Cross-process change log (add-db-change-notification)
+# ---------------------------------------------------------------------------
+
+class ChangeLog(Base):
+    """One write to a watched family table, tagged with the writing process.
+
+    Rows are appended by per-connection TEMP triggers installed in
+    :func:`app.services.change_watch_service.install_change_triggers` and
+    pruned after 30 days. ``changed_at`` is a Unix timestamp (seconds).
+    """
+
+    __tablename__ = "change_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    table_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    row_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    op: Mapped[str] = mapped_column(String(1), nullable=False)
+    origin: Mapped[str] = mapped_column(String(32), nullable=False)
+    changed_at: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Saved family tree views (Tree Studio, add-tree-studio-app)
+# ---------------------------------------------------------------------------
+
+class SavedTreeView(Base):
+    """A named, composed family-tree view (root, collapsed/hidden persons, fields).
+
+    ``state_json`` is :meth:`TreeViewState.to_json` with
+    ``"format": "facelocal.treeview.v1"``.
+    """
+
+    __tablename__ = "family_tree_views"
+    __table_args__ = (Index("ux_family_tree_views_name", "name", unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255, collation="NOCASE"), nullable=False)
+    state_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
 
 
 # ---------------------------------------------------------------------------
