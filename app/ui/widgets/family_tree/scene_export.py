@@ -1,8 +1,8 @@
 """Export a :class:`FamilyTreeView` scene to PNG, JPG or SVG.
 
 The whole scene is rendered (not just the viewport), every pending photo is
-loaded first, the interactive selection highlight is removed, and collapse
-badges are shown only when asked for (``family-tree-image-export`` spec).
+loaded first, the interactive selection and focus (root) highlights are
+removed, and collapse badges are shown only when asked for (``family-tree-image-export`` spec).
 """
 
 from __future__ import annotations
@@ -44,10 +44,11 @@ def export_scene(
     _load_all_photos(view, progress)
 
     selected = view._selected_id
+    focus = view._focus_id
     markers = view._show_markers
     try:
-        if selected is not None:
-            view.set_selected(None)
+        view._focus_id = None
+        view.set_selected(None)  # re-pens every box without highlights
         view.set_markers_visible(show_markers)
         scene = view.scene()
         rect = scene.sceneRect()
@@ -57,8 +58,8 @@ def export_scene(
             _render_raster(scene, rect, path, fmt, scale, quality)
     finally:
         view.set_markers_visible(markers)
-        if selected is not None:
-            view.set_selected(selected)
+        view._focus_id = focus
+        view.set_selected(selected)
     log.info("Family tree exported to %s (%s, scale %.1f)", path, fmt, scale)
     return path
 

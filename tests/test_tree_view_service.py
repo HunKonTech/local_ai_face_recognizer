@@ -283,3 +283,21 @@ def test_friend_mode_json_and_db_round_trip(db):
         loaded = svc.load(vid)
         assert loaded.friend_mode == "selected" and loaded.friend_anchors == {a}
         assert TreeViewState.from_json({"friendMode": "bogus"}).friend_mode == "off"
+
+
+def test_collapse_up_hides_ancestors_but_keeps_root_line():
+    from app.services.tree_view_service import ancestor_collapsible_ids
+
+    g = _graph()
+    g.nodes[Q] = FamilyTreeNode(Q, "NQ", 1, (R, RS), ())  # Q not a parent of C1 here
+    g.nodes[C1] = FamilyTreeNode(C1, "N", 2, (P, S), (G,))
+    # Root at P: R/RS are P's parents, Q a sibling, C1/C2/G descendants.
+    state = TreeViewState()
+    assert ancestor_collapsible_ids(g, state, P) == {P}
+    state.collapsed_up.add(P)
+    vis = visible_ids(g, state, P)
+    assert R not in vis and RS not in vis and Q not in vis
+    assert {P, S, C1, C2, G} <= vis
+    assert ancestor_collapsible_ids(g, state, P) == {P}
+    assert TreeViewState.from_json(state.to_json()).collapsed_up == {P}
+    assert reveal(g, state, R, P) and P not in state.collapsed_up

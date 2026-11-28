@@ -52,6 +52,8 @@ class RootRef:
 class TreeViewState:
     root: RootRef = field(default_factory=RootRef)
     collapsed: set[int] = field(default_factory=set)
+    # Persons whose ancestors (parent edges) are folded away.
+    collapsed_up: set[int] = field(default_factory=set)
     hidden: set[int] = field(default_factory=set)
     floating: list[int] = field(default_factory=list)
     fields: list[str] = field(default_factory=lambda: list(DEFAULT_FIELDS))
@@ -99,6 +101,7 @@ class TreeViewState:
             "format": FORMAT,
             "root": self.root.to_json(),
             "collapsed": sorted(self.collapsed),
+            "collapsedUp": sorted(self.collapsed_up),
             "hidden": sorted(self.hidden),
             "floating": list(self.floating),
             "fields": list(self.fields),
@@ -119,6 +122,7 @@ class TreeViewState:
         return cls(
             root=RootRef.from_json(data.get("root")),
             collapsed={int(x) for x in data.get("collapsed", [])},
+            collapsed_up={int(x) for x in data.get("collapsedUp", [])},
             hidden={int(x) for x in data.get("hidden", [])},
             floating=[int(x) for x in data.get("floating", [])],
             fields=[str(k) for k in data.get("fields", DEFAULT_FIELDS)],
@@ -134,7 +138,7 @@ class TreeViewState:
 
     def referenced_ids(self) -> set[int]:
         ids = (
-            set(self.collapsed) | set(self.hidden) | set(self.floating)
+            set(self.collapsed) | set(self.collapsed_up) | set(self.hidden) | set(self.floating)
             | set(self.person_fields) | set(self.friend_anchors)
         )
         if self.root.person_id is not None:
@@ -159,6 +163,7 @@ class TreeViewState:
         return TreeViewState(
             root=root,
             collapsed={x for x in (m(p) for p in self.collapsed) if x is not None},
+            collapsed_up={x for x in (m(p) for p in self.collapsed_up) if x is not None},
             hidden={x for x in (m(p) for p in self.hidden) if x is not None},
             floating=floating,
             fields=list(self.fields),
@@ -188,12 +193,37 @@ def visible_ids(graph, state: TreeViewState, root_id: Optional[int] = None) -> s
 
     BFS from the root that never enters ``hidden`` persons and does not follow
     child edges out of ``collapsed`` persons (nor to children shared with a
-    collapsed spouse); parent and spouse edges are always followed (spouses of
-    a collapsed person stay). Persons reachable
-    along another path stay visible. Floating persons are added on top.
+    collapsed spouse), nor parent edges out of ``collapsed_up`` persons;
+    spouse edges are always followed (spouses of a collapsed person stay).
+    Persons reachable along another path stay visible. Floating persons are
+    added on top.
     """
+    return _walk(graph, state, root_id)[0]
+
+
+def ancestor_collapsible_ids(graph, state: TreeViewState, root_id: Optional[int] = None) -> set[int]:
+    """Visible persons that get an "ancestors" badge on top of their box.
+
+    Those with parents in the full graph that were *not* reached from a parent
+    (the root, its ancestors and in-laws): folding their parents away hides
+    something. Persons already folded up always keep the badge.
+    """
+    seen, via_parent = _walk(graph, state, root_id)
+    out: set[int] = set()
+    for pid in seen:
+        node = graph.node(pid)
+        if node is None or not node.parent_ids:
+            continue
+        if pid in state.collapsed_up or pid not in via_parent:
+            out.add(pid)
+    return out
+
+
+def _walk(graph, state: TreeViewState, root_id: Optional[int]) -> tuple[set[int], set[int]]:
+    """``(visible ids, ids first reached as someone's child)``."""
     root = root_id if root_id is not None else getattr(graph, "root_id", None)
     seen: set[int] = set()
+    via_parent: set[int] = set()
     if root is not None and root in graph.nodes and root not in state.hidden:
         seen.add(root)
         queue: deque[int] = deque([root])
@@ -201,7 +231,9 @@ def visible_ids(graph, state: TreeViewState, root_id: Optional[int] = None) -> s
             node = graph.node(queue.popleft())
             if node is None:
                 continue
-            nexts = list(node.parent_ids) + list(node.spouse_ids)
+            nexts = [] if node.person_id in state.collapsed_up else list(node.parent_ids)
+            nexts += list(node.spouse_ids)
+            n_upper = len(nexts)
             if node.person_id not in state.collapsed:
                 # A couple's shared children are collapsed when either partner
                 # is: do not reach them through the other (co-parent) spouse.
@@ -211,13 +243,15 @@ def visible_ids(graph, state: TreeViewState, root_id: Optional[int] = None) -> s
                     cparents = set(cnode.parent_ids) if cnode is not None else set()
                     if not (cparents & couple & state.collapsed):
                         nexts.append(child)
-            for nxt in nexts:
+            for i, nxt in enumerate(nexts):
                 if nxt in seen or nxt in state.hidden or nxt not in graph.nodes:
                     continue
                 seen.add(nxt)
+                if i >= n_upper:
+                    via_parent.add(nxt)
                 queue.append(nxt)
     seen.update(pid for pid in state.floating if pid not in state.hidden)
-    return seen
+    return seen, via_parent
 
 
 def collapsible_ids(graph) -> set[int]:
@@ -253,6 +287,8 @@ def reveal(graph, state: TreeViewState, pid: int, root_id: Optional[int] = None)
             pnode = graph.node(parent)
             if pnode is not None and cur in pnode.child_ids:
                 state.collapsed.discard(parent)
+            if pnode is not None and cur in pnode.parent_ids:
+                state.collapsed_up.discard(parent)
         cur = parent
     if pid in state.floating:
         state.floating.remove(pid)

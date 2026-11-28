@@ -100,8 +100,16 @@ class CompositionMixin:
             self.state.collapsed.add(pid)
         self._changed()
 
+    def toggle_ancestors(self, pid: int) -> None:
+        if pid in self.state.collapsed_up:
+            self.state.collapsed_up.discard(pid)
+        else:
+            self.state.collapsed_up.add(pid)
+        self._changed()
+
     def expand_all(self) -> None:
         self.state.collapsed.clear()
+        self.state.collapsed_up.clear()
         self._changed()
 
     def hide_person(self, pid: int) -> None:
@@ -241,6 +249,9 @@ class CompositionMixin:
                 menu.addAction(t("ts_expand"), lambda: self.toggle_collapse(pid))
             else:
                 menu.addAction(t("ts_collapse"), lambda: self.toggle_collapse(pid))
+        if node is not None and node.parent_ids and pid in self.tree._up_collapsible:
+            key = "ts_expand_ancestors" if pid in self.state.collapsed_up else "ts_collapse_ancestors"
+            menu.addAction(t(key), lambda: self.toggle_ancestors(pid))
         if pid != self.root_id:
             menu.addAction(t("ts_hide_person"), lambda: self.hide_person(pid))
             menu.addAction(t("ts_set_root"), lambda: self.set_root(pid))

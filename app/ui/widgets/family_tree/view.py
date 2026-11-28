@@ -48,6 +48,8 @@ class FamilyTreeView(
     person_context_menu = Signal(int, QPoint)
     # "+/-" badge under a person with children was clicked.
     collapse_toggled = Signal(int)
+    # "+/-" badge above a person's box (fold their ancestors) was clicked.
+    ancestors_toggled = Signal(int)
     # A person was dropped (MIME PERSON_MIME): (person id, target pid | None,
     # scene position).
     person_dropped = Signal(int, object, QPointF)
@@ -98,6 +100,11 @@ class FamilyTreeView(
         self._collapsible: set[int] = set()
         self._collapsed: set[int] = set()
         self._badge_items: dict[int, object] = {}
+        # Ancestor badges (on top of the box): who gets one, which are folded.
+        self._up_collapsible: set[int] = set()
+        self._up_collapsed: set[int] = set()
+        self._up_badge_items: dict[int, object] = {}
+        self._pointer_cursor = False
         self._friend_items: list = []
         self._show_markers = True
         self.setAcceptDrops(True)
@@ -133,6 +140,7 @@ class FamilyTreeView(
         self._connector_groups = []
         self._box_h = {}
         self._badge_items = {}
+        self._up_badge_items = {}
         self._friend_items = []
         self._graph = graph
         self._focus_id = focus_id
@@ -217,14 +225,19 @@ class FamilyTreeView(
         """
         self._line_provider = provider
 
-    def set_collapse_state(self, collapsible, collapsed) -> None:
-        """Persons that get a +/- badge and which of them are collapsed."""
+    def set_collapse_state(self, collapsible, collapsed, up_collapsible=(), up_collapsed=()) -> None:
+        """Persons that get a +/- badge and which of them are collapsed.
+
+        ``up_*``: the same for the ancestor badge on top of the box.
+        """
         self._collapsible = set(collapsible or ())
         self._collapsed = set(collapsed or ())
+        self._up_collapsible = set(up_collapsible or ())
+        self._up_collapsed = set(up_collapsed or ())
 
     def set_markers_visible(self, visible: bool) -> None:
         self._show_markers = bool(visible)
-        for item in self._badge_items.values():
+        for item in (*self._badge_items.values(), *self._up_badge_items.values()):
             item.setVisible(self._show_markers)
 
     def box_height(self, pid: int) -> float:

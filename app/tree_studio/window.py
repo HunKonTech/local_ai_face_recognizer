@@ -17,6 +17,7 @@ from app.db.database import session_scope
 from app.services.family_tree_service import FamilyTreeNode, FamilyTreeService
 from app.services.tree_view_service import (
     TreeViewState,
+    ancestor_collapsible_ids,
     apply_friends,
     collapsible_ids,
     filter_graph,
@@ -64,6 +65,7 @@ class TreeStudioWindow(
         self.tree.person_activated.connect(self.edit_person)
         self.tree.person_context_menu.connect(self._on_box_context_menu)
         self.tree.collapse_toggled.connect(self.toggle_collapse)
+        self.tree.ancestors_toggled.connect(self.toggle_ancestors)
         self.tree.person_dropped.connect(self._on_person_dropped)
 
         self._empty_hint = QLabel()
@@ -164,7 +166,13 @@ class TreeStudioWindow(
         self.visible = set(shown.nodes)
         collapsible = collapsible_ids(graph) & self.visible
         shown_collapsed = {p for p in collapsible if self.is_effectively_collapsed(p)}
-        self.tree.set_collapse_state(collapsible, shown_collapsed)
+        up = (
+            ancestor_collapsible_ids(graph, self.state, self.root_id) & self.visible
+            if self.root_id is not None else set()
+        )
+        self.tree.set_collapse_state(
+            collapsible, shown_collapsed, up, up & self.state.collapsed_up
+        )
         selected = self._selected if self._selected in self.visible else None
         self.tree.set_graph(shown, focus_id=self.root_id, selected_id=selected)
         if keep_scroll:

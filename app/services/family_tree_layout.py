@@ -244,6 +244,7 @@ def _layout_component(
     def place(entries: list[tuple]) -> None:
         """entries: (desired_centre, tiebreak, ordered_members, weight)."""
         entries.sort(key=lambda e: (e[0], e[1]))
+        _birth_order(entries)
         targets, weights, offsets, widths = [], [], [], []
         cursor = 0.0
         prev_family: object = object()
@@ -264,6 +265,30 @@ def _layout_component(
             left = y + off
             for i, m in enumerate(order):
                 x[m] = left + i * step + box_w / 2
+
+    def _birth_order(entries: list[tuple]) -> None:
+        """Siblings oldest-left: among blocks of the same parents whose
+        sibling has a known birth date, reorder by that date in place (the
+        slots they occupy stay; undated siblings keep theirs)."""
+        slots: dict[tuple, list[int]] = defaultdict(list)
+        for i, (_d, _tb, order, _w) in enumerate(entries):
+            fam = family(order)
+            if fam is None:
+                continue
+            kid = next(m for m in order if parents[m])
+            if key[kid][0] != "~":
+                slots[fam].append(i)
+        for idxs in slots.values():
+            if len(idxs) < 2:
+                continue
+
+            def birth(e: tuple) -> tuple:
+                kid = next(m for m in e[2] if parents[m])
+                return key[kid]
+
+            ordered = sorted((entries[i] for i in idxs), key=birth)
+            for i, e in zip(idxs, ordered):
+                entries[i] = e
 
     def member_offsets(order: list[int]) -> dict[int, float]:
         n = len(order)
