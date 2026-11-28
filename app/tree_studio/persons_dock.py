@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QSize, Qt
 from PySide6.QtGui import QDrag, QIcon, QPixmap
@@ -60,6 +59,7 @@ class PersonsDockMixin:
     def _build_persons_dock(self) -> None:
         self._persons: list[tuple[int, str, str, str]] = []  # id, name, norm, thumb
         self._icon_cache: dict[str, QIcon] = {}
+        self._icon_items: dict[int, tuple] = {}
         dock = QDockWidget(self)
         dock.setObjectName("ts_persons_dock")
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
@@ -109,34 +109,48 @@ class PersonsDockMixin:
     def _fill_person_list(self) -> None:
         query = normalize(self._person_search.text() or "")
         self._person_list.clear()
+        self._icon_items.clear()
         shown = 0
         for pid, name, norm, thumb in self._persons:
             if query and query not in norm:
                 continue
             item = QListWidgetItem(name)
             item.setData(_ROLE_PID, pid)
-            icon = self._person_icon(thumb)
+            icon = self._icon_cache.get(thumb) if thumb else None
             if icon is not None:
                 item.setIcon(icon)
+            elif thumb:
+                self._request_icon(pid, thumb, item)
             self._person_list.addItem(item)
             shown += 1
             if shown >= _MAX_ROWS:
                 break
         self._refresh_person_markers()
 
-    def _person_icon(self, path: str):  # noqa: ANN202
-        if not path:
-            return None
-        icon = self._icon_cache.get(path)
-        if icon is None:
-            if not Path(path).exists():
-                return None
-            pm = QPixmap(path)
-            if pm.isNull():
-                return None
-            icon = QIcon(pm.scaled(_ICON, _ICON, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            self._icon_cache[path] = icon
-        return icon
+    def _request_icon(self, pid: int, path: str, item) -> None:  # noqa: ANN001
+        """Thumbnail via the shared cache, decoded off the UI thread (perf 4.2)."""
+        from PySide6.QtCore import QThreadPool
+
+        from app.workers.thumbnail_worker import ThumbnailRunnable
+
+        self._icon_items[pid] = (item, path)
+        worker = ThumbnailRunnable(path, f"tsdock:{pid}", size=_ICON)
+        worker.signals.ready.connect(self._on_icon_ready)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_icon_ready(self, key: str, image) -> None:  # noqa: ANN001
+        try:
+            pid = int(key.split(":", 1)[1])
+        except (IndexError, ValueError):
+            return
+        entry = self._icon_items.pop(pid, None)
+        if entry is None:
+            return
+        item, path = entry
+        icon = QIcon(QPixmap.fromImage(image))
+        self._icon_cache[path] = icon
+        if item.listWidget() is self._person_list:
+            item.setIcon(icon)
 
     def _refresh_person_markers(self) -> None:
         """Bold = the person is drawn in the current view."""

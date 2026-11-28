@@ -55,3 +55,16 @@ def _reset_deoldified_index():
     invalidate_deoldified_index()
     yield
     invalidate_deoldified_index()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_thumbnail_cache(tmp_path_factory):
+    """Tests never write thumbnails into the real user cache directory."""
+    try:
+        from app.services.thumbnail_cache import ThumbnailCache, set_thumbnail_cache
+    except Exception:  # noqa: BLE001 — module unavailable in a partial checkout
+        yield
+        return
+    set_thumbnail_cache(ThumbnailCache(tmp_path_factory.mktemp("thumb_cache")))
+    yield
+    set_thumbnail_cache(None)

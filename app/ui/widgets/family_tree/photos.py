@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QGraphicsPixmapItem
 
@@ -54,12 +52,11 @@ class _PhotosMixin:
             if pending is None:
                 continue
             group, pos, path = pending
-            pixmap = self._load_photo(path)
-            if pixmap is not None:
-                pix = QGraphicsPixmapItem(pixmap)
-                # addToGroup first so setPos is in group-local coords, not scene coords.
-                group.addToGroup(pix)
-                pix.setPos(pos[0], pos[1] + (self.PHOTO - pixmap.height()) / 2)
+            if everything:
+                # Export needs every photo now: synchronous, but cache-backed.
+                self._place_photo(group, pos, self._load_photo(path))
+            else:
+                self._request_photo(pid, group, pos, path)
             loaded += 1
             if loaded >= budget:
                 if self._pending_photos:
@@ -74,14 +71,58 @@ class _PhotosMixin:
         super().resizeEvent(event)
         self._schedule_photo_load()
 
-    def _load_photo(self, path: Optional[str]) -> Optional[QPixmap]:
-        if not path or not Path(path).exists():
-            return None
-        from app.utils.image_utils import load_pixmap_exif
+    def _place_photo(self, group, pos, pixmap: Optional[QPixmap]) -> None:  # noqa: ANN001
+        if pixmap is None:
+            return
+        pix = QGraphicsPixmapItem(pixmap)
+        # addToGroup first so setPos is in group-local coords, not scene coords.
+        group.addToGroup(pix)
+        pix.setPos(pos[0], pos[1] + (self.PHOTO - pixmap.height()) / 2)
 
-        pixmap = load_pixmap_exif(path)
-        if pixmap.isNull():
-            return None
-        return pixmap.scaled(
-            self.PHOTO, self.PHOTO, Qt.KeepAspectRatio, Qt.SmoothTransformation
+    def _reset_photo_requests(self) -> None:
+        """Called on every redraw: results for the old scene are dropped."""
+        self._photo_generation = getattr(self, "_photo_generation", 0) + 1
+        self._inflight_photos: dict[int, tuple] = {}
+
+    def _request_photo(self, pid: int, group, pos, path: Optional[str]) -> None:  # noqa: ANN001
+        """Decode the photo off the UI thread via the shared thumbnail cache."""
+        if not path:
+            return
+        from PySide6.QtCore import QThreadPool
+
+        from app.workers.thumbnail_worker import ThumbnailRunnable
+
+        if not hasattr(self, "_inflight_photos"):
+            self._reset_photo_requests()
+        self._inflight_photos[pid] = (group, pos)
+        worker = ThumbnailRunnable(
+            path, f"ftphoto:{self._photo_generation}:{pid}", size=self.PHOTO
         )
+        worker.signals.ready.connect(self._on_photo_ready)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_photo_ready(self, key: str, image) -> None:  # noqa: ANN001
+        try:
+            _tag, gen, pid = key.split(":")
+            gen, pid = int(gen), int(pid)
+        except ValueError:
+            return
+        if gen != getattr(self, "_photo_generation", None):
+            return  # graph redrawn meanwhile; the group no longer exists
+        target = self._inflight_photos.pop(pid, None)
+        if target is not None:
+            self._place_photo(target[0], target[1], QPixmap.fromImage(image))
+
+    def photos_in_flight(self) -> int:
+        return len(getattr(self, "_inflight_photos", {}))
+
+    def _load_photo(self, path: Optional[str]) -> Optional[QPixmap]:
+        """Synchronous, cache-backed load (image export only)."""
+        if not path:
+            return None
+        from app.services.thumbnail_cache import get_thumbnail_cache
+
+        img = get_thumbnail_cache().load(path, self.PHOTO)
+        if img is None or img.isNull():
+            return None
+        return QPixmap.fromImage(img)

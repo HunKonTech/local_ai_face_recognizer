@@ -26,8 +26,6 @@ import logging
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-from sklearn.cluster import DBSCAN
-from sklearn.preprocessing import normalize
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +55,11 @@ def cluster_embeddings(
     """
     if not face_ids:
         return {}
+
+    # sklearn is imported here, not at module level: it costs ~4-5 s and the
+    # UI imports this module at start-up (perf task 3.3).
+    from sklearn.cluster import DBSCAN
+    from sklearn.preprocessing import normalize
 
     matrix = np.vstack(embeddings).astype(np.float32)
 

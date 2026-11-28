@@ -482,6 +482,17 @@ class SettingsDialog(QDialog):
         multi_layout.addWidget(self._auto_refresh_check)
         layout.addWidget(multi_group)
 
+        # ── Thumbnail cache (perf task 4.3) ──────────────────────────────
+        thumb_group = QGroupBox(t("thumb_cache_group"))
+        thumb_row = QHBoxLayout(thumb_group)
+        self._thumb_cache_label = QLabel()
+        thumb_row.addWidget(self._thumb_cache_label, stretch=1)
+        self._thumb_cache_btn = QPushButton(t("thumb_cache_clear_btn"))
+        self._thumb_cache_btn.clicked.connect(self._on_clear_thumb_cache)
+        thumb_row.addWidget(self._thumb_cache_btn)
+        layout.addWidget(thumb_group)
+        self._refresh_thumb_cache_label()
+
         # ── TPU status ────────────────────────────────────────────────────
         tpu_group = QGroupBox(t("tpu_title"))
         tpu_layout = QVBoxLayout(tpu_group)
@@ -1849,6 +1860,24 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # Accept
     # ------------------------------------------------------------------
+
+    def _refresh_thumb_cache_label(self) -> None:
+        from app.services.thumbnail_cache import get_thumbnail_cache
+
+        try:
+            mb = get_thumbnail_cache().disk_usage() / (1024 * 1024)
+        except Exception:  # noqa: BLE001
+            mb = 0.0
+        self._thumb_cache_label.setText(t("thumb_cache_usage", mb=f"{mb:.1f}"))
+
+    def _on_clear_thumb_cache(self) -> None:
+        from app.services.thumbnail_cache import get_thumbnail_cache
+
+        try:
+            get_thumbnail_cache().clear()
+        except Exception:  # noqa: BLE001
+            log.exception("Could not clear the thumbnail cache")
+        self._refresh_thumb_cache_label()
 
     def _on_check_update(self) -> None:
         import sys

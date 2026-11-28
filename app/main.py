@@ -10,17 +10,21 @@ Usage::
 
 from __future__ import annotations
 
-import argparse
-import logging
-import sys
+import time as _time
 
-from app.bootstrap import (
+_T0 = _time.perf_counter()  # start-up origin for app.perf startup.* phases
+
+import argparse  # noqa: E402
+import logging  # noqa: E402
+import sys  # noqa: E402
+
+from app.bootstrap import (  # noqa: E402
     add_common_args,
     create_qapplication,
     init_logging,
     load_app_config,
 )
-from app.paths import default_log_file
+from app.paths import default_log_file  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -102,10 +106,24 @@ def main() -> None:
     # --- Qt application (language prefs, theme, settings, code scheme) ---
     app = create_qapplication("Face-Local")
 
+    from app import perf
+
+    perf.mark_startup_origin(_T0)
+    perf.startup_since_origin("before_main_window_import")
     from app.ui.main_window import MainWindow
 
+    perf.startup_since_origin("main_window_imported")
     window = MainWindow(config=config)
     window.show()
+    perf.startup_since_origin("window_shown")
+
+    def _first_paint() -> None:
+        perf.startup_since_origin("first_event_loop_turn")
+        log.info(perf.startup_summary())
+
+    from PySide6.QtCore import QTimer as _QTimer
+
+    _QTimer.singleShot(0, _first_paint)
 
     # Warm up onnxruntime on the main thread once the window is up, so its heavy
     # C-extension import (and any GC it provokes) never first runs inside a

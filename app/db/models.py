@@ -624,7 +624,7 @@ class FamilyTreeSettings(Base):
     # Person shown as the tree root when the view first opens (NULL = let the
     # UI pick, e.g. the first family member).
     default_root_person_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     # "tree" (hierarchical) | "radial" — how the graph is laid out.
@@ -1398,7 +1398,7 @@ class AutoAssignment(Base):
     )
     # Where the face lived before the run (usually an "Unknown N" or nothing).
     previous_person_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # Display snapshot of the previous person's name: the "Unknown N" group is
     # often deleted right after it loses its last face, which SET-NULLs the FK.
@@ -1407,7 +1407,7 @@ class AutoAssignment(Base):
     )
     # The person the user moved the face to when status == "corrected".
     corrected_person_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     # Blended engine confidence [0, 1] for the assignment.
@@ -1806,7 +1806,7 @@ class RecognitionMergeLog(Base):
 
     # --- Match result ---
     matched_person_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("persons.id", ondelete="SET NULL"), nullable=True, index=True
     )
     matched_person_name: Mapped[Optional[str]] = mapped_column(
         String(256), nullable=True
@@ -2022,11 +2022,11 @@ class ObjectMatchSuggestion(Base):
 
     # Which reference sample produced the hit (NULL if it was since deleted).
     source_occurrence_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("object_occurrences.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("object_occurrences.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # Occurrence created on accept, so the decision can be traced back.
     created_occurrence_id: Mapped[Optional[int]] = mapped_column(
-        Integer, ForeignKey("object_occurrences.id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("object_occurrences.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     # "pending" | "accepted" | "rejected" | "auto"

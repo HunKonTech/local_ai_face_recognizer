@@ -19,8 +19,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImageReader, QPixmap
+from PySide6.QtGui import QPixmap
 
 log = logging.getLogger(__name__)
 
@@ -72,20 +71,24 @@ def get_thumbnail(
 
 
 def _load_scaled(crop_path: str, size: int, face_id: Optional[int]) -> Optional[QPixmap]:
+    """Decode through the shared, persistent thumbnail cache.
+
+    :class:`app.services.thumbnail_cache.ThumbnailCache` adds a disk layer
+    (reused across restarts) and a reduced-scale decode; this module keeps its
+    UI-side ``QPixmap`` LRU on top (openspec improve-app-performance, 4.2).
+    """
     if not Path(crop_path).exists():
         return None
-    reader = QImageReader(crop_path)
-    reader.setAutoTransform(True)
-    image = reader.read()
-    if image.isNull():
+    from app.services.thumbnail_cache import get_thumbnail_cache
+
+    image = get_thumbnail_cache().load(crop_path, size)
+    if image is None or image.isNull():
         log.warning(
-            "Crop thumbnail load failed: FaceId=%s preview_source=%s error=%s",
-            face_id, crop_path, reader.errorString(),
+            "Crop thumbnail load failed: FaceId=%s preview_source=%s",
+            face_id, crop_path,
         )
         return None
-    return QPixmap.fromImage(image).scaled(
-        size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation
-    )
+    return QPixmap.fromImage(image)
 
 
 def clear_cache() -> None:

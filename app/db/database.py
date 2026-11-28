@@ -8,6 +8,7 @@ at startup via :func:`init_db`.
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
@@ -950,6 +951,24 @@ def _migrate_add_indexes(engine: Engine) -> None:
             "CREATE INDEX IF NOT EXISTS ix_relationship_type_b "
             "ON relationships(relationship_type, person_b_id)"
         ),
+        # Foreign keys with ON DELETE SET NULL need an index on the child
+        # column, or SQLite scans the child table for every deleted parent:
+        # deleting 400 persons took ~35 s instead of ~50 ms because of the
+        # two auto_assignments columns (improve-app-performance, task 2.1).
+        # Names match SQLAlchemy's index=True naming, so fresh DBs agree.
+        "CREATE INDEX IF NOT EXISTS ix_auto_assignments_previous_person_id "
+        "ON auto_assignments(previous_person_id)",
+        "CREATE INDEX IF NOT EXISTS ix_auto_assignments_corrected_person_id "
+        "ON auto_assignments(corrected_person_id)",
+        "CREATE INDEX IF NOT EXISTS ix_recognition_merge_log_matched_person_id "
+        "ON recognition_merge_log(matched_person_id)",
+        "CREATE INDEX IF NOT EXISTS ix_family_tree_settings_default_root_person_id "
+        "ON family_tree_settings(default_root_person_id)",
+        "CREATE INDEX IF NOT EXISTS ix_images_place_id ON images(place_id)",
+        "CREATE INDEX IF NOT EXISTS ix_object_match_suggestions_source_occurrence_id "
+        "ON object_match_suggestions(source_occurrence_id)",
+        "CREATE INDEX IF NOT EXISTS ix_object_match_suggestions_created_occurrence_id "
+        "ON object_match_suggestions(created_occurrence_id)",
     ]
     with engine.begin() as conn:
         tables = {
@@ -958,9 +977,21 @@ def _migrate_add_indexes(engine: Engine) -> None:
                 text("SELECT name FROM sqlite_master WHERE type='table'")
             ).fetchall()
         }
+        columns: dict[str, set[str]] = {}
         for stmt in statements:
             if "relationships" in stmt and "relationships" not in tables:
                 continue
+            m = re.search(r" ON (\w+)\((\w+)", stmt)
+            if m and stmt.startswith("CREATE"):
+                table, column = m.group(1), m.group(2)
+                if table not in tables:
+                    continue
+                if table not in columns:
+                    columns[table] = {
+                        r[1] for r in conn.execute(text(f'PRAGMA table_info("{table}")'))
+                    }
+                if column not in columns[table]:
+                    continue
             conn.execute(text(stmt))
 
 

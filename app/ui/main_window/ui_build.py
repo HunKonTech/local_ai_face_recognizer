@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from app.logging_setup import QLogHandler
 from app.paths import app_icon_path
+from app.perf import timed_block
 from app.ui.i18n import t
 from app.ui.panels.cluster_panel import ClusterPanel
 from app.ui.panels.collage_panel import CollagePanel
@@ -187,7 +188,8 @@ class UiBuildMixin:
         splitter.setOpaqueResize(True)
         self._face_splitter = splitter
 
-        self._sidebar = SidebarPanel()
+        with timed_block("startup.panel.sidebar", slow_ms=float("inf")):
+            self._sidebar = SidebarPanel()
         self._sidebar.person_selected.connect(self._on_person_selected)
         self._sidebar.setMinimumWidth(260)
         self._sidebar.setMaximumWidth(400)
@@ -197,7 +199,8 @@ class UiBuildMixin:
         centre_layout = QVBoxLayout(centre)
         centre_layout.setContentsMargins(0, 0, 0, 0)
 
-        self._cluster_panel = ClusterPanel()
+        with timed_block("startup.panel.cluster_panel", slow_ms=float("inf")):
+            self._cluster_panel = ClusterPanel()
         self._cluster_panel.face_selected.connect(self._on_face_selected)
         self._cluster_panel.face_right_clicked.connect(self._on_cluster_face_right_clicked)
         self._cluster_panel.selection_changed.connect(self._on_face_selection_changed)
@@ -210,7 +213,8 @@ class UiBuildMixin:
         centre.setMinimumWidth(160)
         splitter.addWidget(centre)
 
-        self._preview_panel = PreviewPanel()
+        with timed_block("startup.panel.preview_panel", slow_ms=float("inf")):
+            self._preview_panel = PreviewPanel()
         self._preview_panel.setMinimumWidth(200)
         self._preview_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self._preview_panel.face_selected.connect(self._on_preview_face_selected)
@@ -263,7 +267,8 @@ class UiBuildMixin:
         self._tabs.addTab(face_widget, t("tab_face_recognition"))
 
         # --- Tab 1: Képböngésző ---
-        self._image_browser = ImageBrowserPanel(config=self._config)
+        with timed_block("startup.panel.image_browser", slow_ms=float("inf")):
+            self._image_browser = ImageBrowserPanel(config=self._config)
         self._image_browser.person_data_changed.connect(self._refresh_persons)
         self._image_browser.image_displayed.connect(self._on_browser_image_displayed)
         self._image_browser.active_person_changed.connect(
@@ -282,23 +287,27 @@ class UiBuildMixin:
         self._tabs.addTab(self._image_browser, t("tab_image_browser"))
 
         # --- Tab 2: Családi kereső ---
-        self._family_search = FamilySearchPanel()
+        with timed_block("startup.panel.family_search", slow_ms=float("inf")):
+            self._family_search = FamilySearchPanel()
         self._family_search.image_open_requested.connect(self._open_image_from_family_search)
         self._tabs.addTab(self._family_search, t("tab_family_search"))
 
         # --- Tab 3: Helyek ---
-        self._locations_panel = LocationsPanel()
+        with timed_block("startup.panel.locations_panel", slow_ms=float("inf")):
+            self._locations_panel = LocationsPanel()
         self._tabs.addTab(self._locations_panel, t("tab_locations"))
 
         # --- Tab 4: Személyek ---
-        self._persons_panel = PersonsPanel()
+        with timed_block("startup.panel.persons_panel", slow_ms=float("inf")):
+            self._persons_panel = PersonsPanel()
         self._persons_panel.person_data_changed.connect(self._refresh_persons)
         self._tabs.addTab(self._persons_panel, t("tab_persons"))
 
         # --- Tab 5: Objektumok ---
-        self._objects_panel = ObjectsPanel(
-            matching_config=getattr(self._config, "object_matching", None)
-        )
+        with timed_block("startup.panel.objects_panel", slow_ms=float("inf")):
+            self._objects_panel = ObjectsPanel(
+                matching_config=getattr(self._config, "object_matching", None)
+            )
         self._objects_panel.object_data_changed.connect(
             self._refresh_preview_object_markers
         )
@@ -308,15 +317,18 @@ class UiBuildMixin:
         self._tabs.addTab(self._objects_panel, t("tab_objects"))
 
         # --- Tab 6: Társaságok / közösségek ---
-        self._groups_panel = GroupsPanel()
+        with timed_block("startup.panel.groups_panel", slow_ms=float("inf")):
+            self._groups_panel = GroupsPanel()
         self._tabs.addTab(self._groups_panel, t("tab_groups"))
 
         # --- Tab 7: Kollázs nézet ---
-        self._collage_panel = CollagePanel()
+        with timed_block("startup.panel.collage_panel", slow_ms=float("inf")):
+            self._collage_panel = CollagePanel()
         self._tabs.addTab(self._collage_panel, t("tab_collage"))
 
         # --- Tab 8: Családfa ---
-        self._family_tree_panel = FamilyTreePanel()
+        with timed_block("startup.panel.family_tree_panel", slow_ms=float("inf")):
+            self._family_tree_panel = FamilyTreePanel()
         self._family_tree_panel.person_data_changed.connect(self._refresh_persons)
         self._tabs.addTab(self._family_tree_panel, t("tab_family_tree"))
 

@@ -284,25 +284,52 @@ class _PersonThumb(QLabel):
         self._load_pixmap()
 
     def _load_pixmap(self) -> None:
+        """Request the crop from the shared thumbnail cache, off the UI thread.
+
+        The worker stats the file and keys the cache by its mtime, so a crop
+        regenerated in place (same path, new pixels) is picked up by
+        :meth:`revalidate` without any file-system call on the UI thread
+        (perf task 4.2).
+        """
         crop = self._face_data.crop_path
-        pixmap = _load_crop_pixmap(
-            crop,
-            _FACE_THUMB,
-            self._face_data.face_id,
-            self._face_data.person_id,
+        if not crop:
+            self._show_missing()
+            return
+        from PySide6.QtCore import QThreadPool
+
+        from app.workers.thumbnail_worker import ThumbnailRunnable
+
+        worker = ThumbnailRunnable(crop, f"sidebar:{self._person_id}", size=_FACE_THUMB)
+        worker.signals.ready.connect(self._on_thumb_ready)
+        worker.signals.failed.connect(self._on_thumb_failed)
+        QThreadPool.globalInstance().start(worker)
+
+    def revalidate(self) -> None:
+        """Re-request an already shown crop (cheap memory hit when unchanged)."""
+        if self._pixmap_loaded:
+            self._load_pixmap()
+
+    def _on_thumb_ready(self, _key: str, image) -> None:  # noqa: ANN001
+        pixmap = QPixmap.fromImage(image)
+        if self._is_unknown:
+            pixmap = _draw_unknown_badge(pixmap)
+        self.setPixmap(pixmap)
+
+    def _on_thumb_failed(self, _key: str) -> None:
+        log.debug(
+            "Sidebar crop load failed: FaceId=%s PersonId=%s preview_source=%s",
+            self._face_data.face_id, self._person_id, self._face_data.crop_path,
         )
-        if pixmap is not None:
-            if self._is_unknown:
-                pixmap = _draw_unknown_badge(pixmap)
-            self.setPixmap(pixmap)
-        else:
-            # The text fallback already shows a "?" — no badge needed.
-            self.setText("?")
-            self.setStyleSheet(
-                "QLabel { background: #333; color: #888; "
-                "border: 1px solid #555; font-size: 14px; "
-                "border-radius: 4px; }"
-            )
+        self._show_missing()
+
+    def _show_missing(self) -> None:
+        # The text fallback already shows a "?" — no badge needed.
+        self.setText("?")
+        self.setStyleSheet(
+            "QLabel { background: #333; color: #888; "
+            "border: 1px solid #555; font-size: 14px; "
+            "border-radius: 4px; }"
+        )
 
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
@@ -339,6 +366,7 @@ class SidebarPanel(QWidget):
         # their existing widget instead of being re-created on every refresh).
         self._thumbs: dict[int, _PersonThumb] = {}
         self._thumb_sigs: dict[int, tuple] = {}
+        self._grid_order: list[int] = []
         self._build_ui()
         # Debounced viewport-visibility pass: crop pixmaps load only for
         # thumbs that are (nearly) visible, batched across scroll events.
@@ -471,10 +499,32 @@ class SidebarPanel(QWidget):
             desired_sig[p.id] = (
                 fd.face_id, fd.crop_path, fd.image_path, fd.bbox,
                 p.name, p.is_protected, p.is_auto_named,
-                _crop_mtime(fd.crop_path),
             )
             person_by_id[p.id] = p
 
+        # Fast path: same persons in the same order (the usual case after an
+        # edit). Re-laying out 1,500+ visible widgets cost ~0.5 s per refresh,
+        # so only widgets whose content changed are swapped in place
+        # (perf task 5.2).
+        if desired_ids == self._grid_order:
+            for i, pid in enumerate(desired_ids):
+                thumb = self._thumbs.get(pid)
+                if thumb is not None and self._thumb_sigs.get(pid) == desired_sig[pid]:
+                    thumb.revalidate()
+                    continue
+                if thumb is not None:
+                    self._thumb_grid.removeWidget(thumb)
+                    thumb.deleteLater()
+                thumb = _PersonThumb(person_by_id[pid])
+                thumb.clicked.connect(self.person_selected.emit)
+                self._thumbs[pid] = thumb
+                self._thumb_sigs[pid] = desired_sig[pid]
+                row, col = divmod(i, _FACE_COLS)
+                self._thumb_grid.addWidget(thumb, row, col)
+            self._schedule_visible_load()
+            return
+
+        self._thumb_container_updates(False)
         # Detach every widget from the layout (cheap — no pixmap reload); kept
         # widgets are re-added below in the new order.
         while self._thumb_grid.count():
@@ -488,18 +538,61 @@ class SidebarPanel(QWidget):
                 self._thumb_sigs.pop(pid, None)
 
         # Place every desired person, creating widgets only where missing.
-        for i, pid in enumerate(desired_ids):
+        # New widgets are created in batches across event-loop turns, so the
+        # first fill (1,500+ widgets, ~0.7 s) never blocks the UI in one go
+        # (perf task 5.2). A newer rebuild cancels pending batches.
+        self._grid_build_gen = getattr(self, "_grid_build_gen", 0) + 1
+        self._grid_order = list(desired_ids)
+        # One layout pass at the end instead of one per batch (a relayout of
+        # the whole 1,500-widget grid after every batch was O(n²)).
+        self._thumb_grid.setEnabled(False)
+        self._place_thumbs(self._grid_build_gen, desired_ids, desired_sig, person_by_id, 0)
+
+    #: New thumb widgets created per event-loop turn during a full rebuild.
+    _GRID_BATCH = 240
+
+    def _place_thumbs(self, gen, desired_ids, desired_sig, person_by_id, start) -> None:  # noqa: ANN001
+        if gen != self._grid_build_gen:
+            return  # superseded by a newer rebuild
+        created = 0
+        i = start
+        while i < len(desired_ids):
+            pid = desired_ids[i]
             thumb = self._thumbs.get(pid)
-            if thumb is None:
+            if thumb is not None:
+                # Same crop path: let the worker detect an in-place change
+                # (mtime-keyed cache) instead of stat()-ing here. Only thumbs
+                # already shown are re-requested (cheap memory hits).
+                thumb.revalidate()
+            else:
+                if created >= self._GRID_BATCH:
+                    from PySide6.QtCore import QTimer
+
+                    QTimer.singleShot(
+                        0,
+                        lambda: self._place_thumbs(
+                            gen, desired_ids, desired_sig, person_by_id, i
+                        ),
+                    )
+                    return
                 thumb = _PersonThumb(person_by_id[pid])
                 thumb.clicked.connect(self.person_selected.emit)
                 self._thumbs[pid] = thumb
                 self._thumb_sigs[pid] = desired_sig[pid]
+                created += 1
             row, col = divmod(i, _FACE_COLS)
             self._thumb_grid.addWidget(thumb, row, col)
-
+            i += 1
+        self._thumb_grid.setEnabled(True)
+        self._thumb_grid.activate()
+        self._thumb_container_updates(True)
         # Load pixmaps for the initially visible window once layout settles.
         self._schedule_visible_load()
+
+    def _thumb_container_updates(self, enabled: bool) -> None:
+        widget = self._thumb_grid.parentWidget()
+        if widget is not None:
+            widget.setUpdatesEnabled(enabled)
 
     # ------------------------------------------------------------------
     # Viewport-lazy pixmap loading
@@ -514,17 +607,26 @@ class SidebarPanel(QWidget):
 
     def _load_visible_thumbs(self) -> None:
         """Load crop pixmaps for thumbs inside (or near) the viewport."""
-        from PySide6.QtCore import QPoint, QRect
-
+        # Rows are computed from the scroll position and each thumb's grid
+        # index, not from widget geometry: right after a rebuild the layout
+        # has not settled, every thumb sat at (0, 0) and *all* of them were
+        # treated as visible (1,555 decodes per refresh; perf task 5.2).
         viewport = self._thumb_scroll.viewport()
-        region = viewport.rect().adjusted(
-            0, -self._VISIBLE_BUFFER_PX, 0, self._VISIBLE_BUFFER_PX
+        spacing = max(0, self._thumb_grid.verticalSpacing())
+        row_h = _FACE_THUMB + spacing
+        top = self._thumb_scroll.verticalScrollBar().value() - self._VISIBLE_BUFFER_PX
+        bottom = (
+            self._thumb_scroll.verticalScrollBar().value()
+            + viewport.height() + self._VISIBLE_BUFFER_PX
         )
-        for thumb in self._thumbs.values():
-            if thumb._pixmap_loaded:
-                continue
-            top_left = thumb.mapTo(viewport, QPoint(0, 0))
-            if region.intersects(QRect(top_left, thumb.size())):
+        first_row = max(0, top // row_h)
+        last_row = max(first_row, bottom // row_h)
+        order = self._grid_order or list(self._thumbs)
+        lo = first_row * _FACE_COLS
+        hi = min(len(order), (last_row + 1) * _FACE_COLS)
+        for pid in order[lo:hi]:
+            thumb = self._thumbs.get(pid)
+            if thumb is not None and not thumb._pixmap_loaded:
                 thumb.ensure_pixmap()
 
     def showEvent(self, event) -> None:  # noqa: ANN001
