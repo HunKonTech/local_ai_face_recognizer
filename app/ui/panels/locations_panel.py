@@ -101,8 +101,8 @@ class LocationsPanel(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._current_place_id: Optional[int] = None
+        self._needs_refresh = True
         self._build_ui()
-        self.refresh()
 
     # ------------------------------------------------------------------
     # UI construction
@@ -291,7 +291,14 @@ class LocationsPanel(QWidget):
     # Data loading
     # ------------------------------------------------------------------
 
+    def showEvent(self, event) -> None:  # noqa: ANN001, N802
+        """Load data on first show, not at start-up (perf task 3.1)."""
+        super().showEvent(event)
+        if self._needs_refresh:
+            self.refresh()
+
     def refresh(self) -> None:
+        self._needs_refresh = False
         person_id = None
         person_text = self._person_filter.text().strip()
         if person_text:

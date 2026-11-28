@@ -13,7 +13,7 @@ from dataclasses import replace
 from typing import List, Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -174,8 +174,9 @@ class ObjectsPanel(QWidget):
         self._current_object_id: Optional[int] = None
         self._current_occurrences: List = []
         self._matching_config = matching_config or ObjectMatchingConfig()
+        self._needs_refresh = True
+        self._thumb_items: dict = {}
         self._build_ui()
-        self.refresh()
 
     # ------------------------------------------------------------------
     # UI construction
@@ -321,6 +322,7 @@ class ObjectsPanel(QWidget):
 
     def refresh(self) -> None:
         """Reload the objects table, preserving the current selection."""
+        self._needs_refresh = False
         filters = ObjectFilters(name=self._name_filter.text().strip())
         try:
             with session_scope() as session:
@@ -334,6 +336,7 @@ class ObjectsPanel(QWidget):
 
         self._table.blockSignals(True)
         self._table.setRowCount(0)
+        self._thumb_items = {}
         for s in summaries:
             row = self._table.rowCount()
             self._table.insertRow(row)
@@ -341,9 +344,7 @@ class ObjectsPanel(QWidget):
             name_item.setData(_ROLE_ID, s.object_id)
             spec = thumb_specs.get(s.object_id)
             if spec is not None:
-                pix = crop_pixmap(spec[0], spec[1], size=48)
-                if pix is not None:
-                    name_item.setIcon(QIcon(pix))
+                self._request_table_thumb(s.object_id, name_item, spec[0], spec[1])
             self._table.setItem(row, _COL_NAME, name_item)
             self._table.setItem(row, _COL_IMAGES, QTableWidgetItem(str(s.image_count)))
             self._table.setItem(row, _COL_NOTES, QTableWidgetItem(str(s.note_count)))
@@ -355,9 +356,41 @@ class ObjectsPanel(QWidget):
         ):
             self._clear_detail()
 
+    def _request_table_thumb(self, object_id: int, item, path, bbox) -> None:  # noqa: ANN001
+        """Object icon from the thumbnail cache, decoded off the UI thread."""
+        from PySide6.QtCore import QThreadPool
+
+        from app.workers.thumbnail_worker import ThumbnailRunnable
+
+        if not path:
+            return
+        self._thumb_items[object_id] = item
+        worker = ThumbnailRunnable(path, f"objtbl:{object_id}", size=48, bbox=bbox)
+        worker.signals.ready.connect(self._on_table_thumb_ready)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_table_thumb_ready(self, key: str, image) -> None:  # noqa: ANN001
+        try:
+            object_id = int(key.split(":", 1)[1])
+        except (IndexError, ValueError):
+            return
+        item = self._thumb_items.get(object_id)
+        if item is not None and item.tableWidget() is self._table:
+            item.setIcon(QIcon(QPixmap.fromImage(image)))
+
     def mark_stale(self) -> None:
         """Allow external callers to request a refresh on next show."""
-        self.refresh()
+        if self.isVisible():
+            self.refresh()
+        else:
+            self._needs_refresh = True
+
+    # Data loads on first show (not in __init__) so start-up never pays for a
+    # hidden tab (openspec improve-app-performance, task 3.1).
+    def showEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().showEvent(event)
+        if self._needs_refresh:
+            self.refresh()
 
     def retranslate(self) -> None:
         self._table.setHorizontalHeaderLabels(

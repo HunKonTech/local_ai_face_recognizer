@@ -199,24 +199,28 @@ class EmbeddingService:
         # SQLite / SQLAlchemy: length() on a BLOB column returns byte count.
         from sqlalchemy import func
 
-        mismatched: List = (
-            self._session.query(FaceBlob)
-            .filter(FaceBlob.embedding.isnot(None))
-            .filter(func.length(FaceBlob.embedding) != expected_bytes)
-            .all()
+        # Aggregate + bulk UPDATE instead of loading every mismatched blob
+        # (embedding + landmarks) into the ORM just to null it (perf task 2.3).
+        wrong = (
+            FaceBlob.embedding.isnot(None),
+            func.length(FaceBlob.embedding) != expected_bytes,
         )
-        if mismatched:
+        count, sample_len = self._session.query(
+            func.count(FaceBlob.face_id), func.max(func.length(FaceBlob.embedding))
+        ).filter(*wrong).one()
+        if count:
             log.warning(
                 "Embedding dimension mismatch: found %d face(s) with %d-byte "
                 "embeddings (expected %d bytes for %d-dim). "
                 "These will be re-embedded with the current model.",
-                len(mismatched),
-                len(mismatched[0].embedding) if mismatched[0].embedding else 0,
+                count,
+                sample_len or 0,
                 expected_bytes,
                 expected_dim,
             )
-            for blob in mismatched:
-                blob.embedding = None
+            self._session.query(FaceBlob).filter(*wrong).update(
+                {FaceBlob.embedding: None}, synchronize_session=False
+            )
             self._session.commit()
             self._session.expire_all()
 

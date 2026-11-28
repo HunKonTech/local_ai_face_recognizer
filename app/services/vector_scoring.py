@@ -24,8 +24,8 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 import numpy as np
-from sqlalchemy import Integer, case, func, or_
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import Session
 
 from app.config import RecognitionConfig
 from app.db.models import Face, FaceCorrection, Person
@@ -164,25 +164,42 @@ class FaceVectorScorer:
         return profiles
 
     def _build_profiles_uncached(self) -> Dict[int, PersonRecognitionProfile]:
-        # Eager-load each person's faces and their embedding blobs in two batched
-        # queries (instead of a lazy load per person / per face) so profile
-        # building touches the DB a constant number of times.
-        persons: List[Person] = (
-            self._session.query(Person)
-            .filter(Person.is_auto_named == False)  # noqa: E712
-            .filter(Person.is_protected == False)  # noqa: E712
-            .options(selectinload(Person.faces).selectinload(Face.blob))
-            .all()
+        # Column-only, chunk-streamed query: only the fields the training
+        # filter needs plus the embedding bytes. Loading Person + Face + full
+        # FaceBlob entities (landmarks included) was one of the slowest
+        # statements in the logs (perf task 2.3).
+        from app.db.models import FaceBlob
+
+        rows = self._session.execute(
+            select(
+                Person.id,
+                Person.name,
+                Face.is_excluded,
+                Face.assignment_source,
+                Face.is_low_quality,
+                Face.assignment_confidence,
+                FaceBlob.embedding,
+            )
+            .join(Face, Face.person_id == Person.id)
+            .join(FaceBlob, FaceBlob.face_id == Face.id)
+            .where(Person.is_auto_named == False)  # noqa: E712
+            .where(Person.is_protected == False)  # noqa: E712
+            .where(FaceBlob.embedding.isnot(None))
+            .order_by(Person.id, Face.id)
+            .execution_options(yield_per=2000)
         )
 
+        by_person: Dict[int, tuple[str, List[np.ndarray]]] = {}
+        for pid, name, excluded, source, low_quality, confidence, blob in rows:
+            if not self._row_is_training(excluded, source, low_quality, confidence):
+                continue
+            vec = self._normalise(np.frombuffer(blob, dtype=np.float32).copy())
+            if vec is None:
+                continue
+            by_person.setdefault(pid, (name, []))[1].append(vec)
+
         profiles: Dict[int, PersonRecognitionProfile] = {}
-        for person in persons:
-            vectors = [
-                self._normalise(face.get_embedding())
-                for face in person.faces
-                if self._is_training_face(face)
-            ]
-            vectors = [v for v in vectors if v is not None]
+        for pid, (name, vectors) in by_person.items():
             # A person may carry faces from more than one embedding model after a
             # model change (e.g. legacy 128-dim + new 512-dim). Vectors of
             # different length cannot be stacked/averaged together, so keep only
@@ -196,9 +213,9 @@ class FaceVectorScorer:
             if centroid is None:
                 continue
 
-            profiles[person.id] = PersonRecognitionProfile(
-                person_id=person.id,
-                name=person.name,
+            profiles[pid] = PersonRecognitionProfile(
+                person_id=pid,
+                name=name,
                 centroid=centroid,
                 examples=examples,
                 face_count=len(vectors),
@@ -206,6 +223,24 @@ class FaceVectorScorer:
 
         log.debug("Built %d scoring profile(s)", len(profiles))
         return profiles
+
+    def _row_is_training(self, excluded, source, low_quality, confidence) -> bool:  # noqa: ANN001
+        """Same rule as :meth:`_is_training_face` on plain column values.
+
+        The person filter (named, not protected) and "has an embedding" are
+        already applied by the query.
+        """
+        if excluded:
+            return False
+        if source in _TRUSTED_MANUAL_SOURCES:
+            return True
+        if self._exclude_low_quality and low_quality:
+            return False
+        if source != "recognition":
+            return False
+        if not self._config.use_recognized_faces_for_training:
+            return False
+        return confidence is not None and confidence >= self._config.profile_auto_min_confidence
 
     def _is_training_face(self, face: Face) -> bool:
         if face.is_excluded or face.get_embedding() is None:

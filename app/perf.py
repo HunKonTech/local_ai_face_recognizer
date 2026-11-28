@@ -202,3 +202,36 @@ def report() -> str:
         )
     lines.append(f"process RSS: {memory_mb():.1f} MiB")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Start-up phases (openspec improve-app-performance, task 1.2)
+# ---------------------------------------------------------------------------
+
+#: perf_counter() at the earliest point the app records (set by app.main).
+STARTUP_T0: Optional[float] = None
+
+
+def mark_startup_origin(t0: Optional[float] = None) -> None:
+    """Remember the process start reference used by :func:`startup_since_origin`."""
+    global STARTUP_T0
+    STARTUP_T0 = time.perf_counter() if t0 is None else t0
+
+
+def startup_since_origin(name: str) -> Optional[float]:
+    """Record ``startup.<name>`` as milliseconds since the start-up origin."""
+    if STARTUP_T0 is None:
+        return None
+    elapsed = (time.perf_counter() - STARTUP_T0) * 1000.0
+    record(f"startup.{name}", elapsed, slow_ms=float("inf"))
+    return elapsed
+
+
+def startup_summary() -> str:
+    """One line with every ``startup.*`` record, in insertion order."""
+    parts = [
+        f"{name[len('startup.'):]}={rec.last_ms:.0f}ms"
+        for name, rec in snapshot().items()
+        if name.startswith("startup.")
+    ]
+    return "Start-up phases: " + ", ".join(parts)

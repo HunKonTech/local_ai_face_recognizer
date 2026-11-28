@@ -13,6 +13,7 @@ python -m app.main                                   # run app
 python -m app.tree_studio [--db PATH]                # Tree Studio (also: app.main --tree-studio)
 QT_QPA_PLATFORM=offscreen python -m pytest -q -o addopts="" tests/test_x.py   # one test file (drop -o addopts if pytest-timeout is installed)
 ruff check app/ui/panels/image_browser               # lint (E,F,W,I; line length ignored)
+python scripts/bench_app.py --db PATH                # perf budgets on a COPY of a DB (never writes the original)
 ```
 `tests/test_gdrive_*` fail locally when `googleapiclient`/`cryptography` are not installed — not a regression.
 
@@ -24,6 +25,7 @@ ruff check app/ui/panels/image_browser               # lint (E,F,W,I; line lengt
 | Detect / embed / cluster | `app/detectors/`, `app/embeddings/`, `app/clustering/`, `app/deep/` |
 | Business logic (68 flat modules) | `app/services/*_service.py` — name says the domain (`family_*`, `export_*`, `place_*`, `object_*`, `*_merge_*`, `*_duplicate_*`) |
 | Background | `app/workers/` (QThread/runnables), `app/tasks/manager.py` (`get_task_manager().submit(...)`) |
+| Thumbnails | `app/services/thumbnail_cache.py` (memory LRU + disk, scaled decode) via `ThumbnailRunnable` — never decode originals on the UI thread |
 | Google Drive | `app/gdrive/` |
 | Start-up (shared by both apps) | `app/bootstrap.py` |
 | Tree Studio (separate app, same DB) | `app/tree_studio/` — `window.py` + mixins `views` · `persons_dock` · `composition` · `dnd` · `export` · `external`; view model/storage in `services/tree_view_service.py` |

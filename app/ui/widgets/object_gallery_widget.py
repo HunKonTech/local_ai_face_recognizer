@@ -8,7 +8,6 @@ right-click lets them pick which occurrence is the object's thumbnail.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
@@ -55,20 +54,18 @@ def _draw_bbox(pix: QPixmap, bbox: Optional[Tuple[int, int, int, int]]) -> QPixm
 def crop_pixmap(
     image_path: str, bbox: Optional[Tuple[int, int, int, int]], size: int = 256
 ) -> Optional[QPixmap]:
-    """Load *image_path* and return a scaled crop of *bbox* (or the whole image)."""
-    from app.utils.image_utils import load_pixmap_exif
+    """Scaled crop of *bbox* (or the whole image) via the shared thumbnail cache.
 
-    pix = load_pixmap_exif(image_path)
-    if pix.isNull():
+    The cache decodes the original at reduced scale once and reuses the result
+    across panels and restarts (perf task 4.2) instead of decoding the full
+    photo every time.
+    """
+    from app.services.thumbnail_cache import get_thumbnail_cache
+
+    img = get_thumbnail_cache().load(image_path, size, bbox)
+    if img is None or img.isNull():
         return None
-    if bbox is not None:
-        x, y, w, h = bbox
-        x = max(0, min(x, pix.width() - 1))
-        y = max(0, min(y, pix.height() - 1))
-        w = max(1, min(w, pix.width() - x))
-        h = max(1, min(h, pix.height() - y))
-        pix = pix.copy(x, y, w, h)
-    return pix.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return QPixmap.fromImage(img)
 
 
 class _ObjThumb(QLabel):
@@ -222,15 +219,27 @@ def crop_pixmap_full_with_frame(
     max_w: int,
     max_h: Optional[int] = None,
 ) -> Optional[QPixmap]:
-    """Load the full image, draw the object's bbox frame, and scale to fit."""
-    from app.utils.image_utils import load_pixmap_exif
+    """Whole image fitted to the box with the object's bbox frame drawn.
 
-    if not image_path or not Path(image_path).exists():
+    The image comes from the shared thumbnail cache at display size (scaled
+    decode, reused across restarts); the frame is scaled to match.
+    """
+    from app.services.thumbnail_cache import get_thumbnail_cache, upright_size
+
+    if not image_path:
         return None
-    pix = load_pixmap_exif(image_path)
-    if pix.isNull():
-        return None
-    pix = _draw_bbox(pix, bbox)
     if max_h is None:
         max_h = max_w
-    return pix.scaled(max_w, max_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    img = get_thumbnail_cache().load(image_path, max(max_w, max_h))
+    if img is None or img.isNull():
+        return None
+    pix = QPixmap.fromImage(img)
+    if bbox is not None:
+        size = upright_size(image_path)
+        if size:
+            f = pix.width() / max(1, size[0])
+            bbox = tuple(round(v * f) for v in bbox)
+        pix = _draw_bbox(pix, bbox)
+    if pix.width() > max_w or pix.height() > max_h:
+        pix = pix.scaled(max_w, max_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return pix

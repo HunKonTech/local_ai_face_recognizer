@@ -102,14 +102,30 @@ class PersonService:
     ) -> List[PersonSummary]:
         """Return every person, optionally filtered by name / family code."""
         filters = filters or PersonFilters()
-        face_count = func.count(distinct(Face.id)).label("face_count")
-        image_count = func.count(distinct(Face.image_id)).label("image_count")
-
-        q = (
-            self._session.query(Person, face_count, image_count)
-            .outerjoin(Face, Face.person_id == Person.id)
-            .group_by(Person.id)
+        # Plain columns + one covering-index aggregate instead of ORM Person
+        # entities joined to every face row: the entity load took ~0.4-0.7 s
+        # for 1,556 persons (perf task 5.1); this takes a few ms.
+        counts = (
+            self._session.query(
+                Face.person_id.label("pid"),
+                func.count(Face.id).label("face_count"),
+                func.count(distinct(Face.image_id)).label("image_count"),
+            )
+            .filter(Face.person_id.isnot(None))
+            .group_by(Face.person_id)
+            .subquery()
         )
+        columns = (
+            Person.id, Person.name, Person.thumbnail_path, Person.family_code,
+            Person.external_family_code, Person.name_prefix, Person.last_name,
+            Person.first_name, Person.second_name, Person.nickname,
+            Person.married_name, Person.gender, Person.birth_place,
+            Person.birth_date, Person.death_place, Person.death_date,
+            Person.notes, Person.is_auto_named, Person.is_protected,
+        )
+        q = self._session.query(
+            *columns, counts.c.face_count, counts.c.image_count
+        ).outerjoin(counts, counts.c.pid == Person.id)
 
         # Representative face crop per person — used as a thumbnail fallback when
         # the person has no explicit ``thumbnail_path`` yet (the common case for
@@ -170,30 +186,30 @@ class PersonService:
 
         return [
             PersonSummary(
-                person_id=person.id,
-                name=person.name,
-                thumbnail_path=person.thumbnail_path or fallback_crop.get(person.id),
-                family_code=person.family_code,
-                external_family_code=person.external_family_code,
-                name_prefix=person.name_prefix,
-                last_name=person.last_name,
-                first_name=person.first_name,
-                second_name=person.second_name,
-                nickname=person.nickname,
-                married_name=person.married_name,
-                gender=person.gender,
-                birth_place=person.birth_place,
-                birth_date=person.birth_date,
-                death_place=person.death_place,
-                death_date=person.death_date,
-                notes=person.notes,
-                is_auto_named=bool(person.is_auto_named),
-                is_protected=bool(person.is_protected),
-                face_count=int(f_count or 0),
-                image_count=int(i_count or 0),
-                groups=person_groups.get(person.id, []),
+                person_id=r.id,
+                name=r.name,
+                thumbnail_path=r.thumbnail_path or fallback_crop.get(r.id),
+                family_code=r.family_code,
+                external_family_code=r.external_family_code,
+                name_prefix=r.name_prefix,
+                last_name=r.last_name,
+                first_name=r.first_name,
+                second_name=r.second_name,
+                nickname=r.nickname,
+                married_name=r.married_name,
+                gender=r.gender,
+                birth_place=r.birth_place,
+                birth_date=r.birth_date,
+                death_place=r.death_place,
+                death_date=r.death_date,
+                notes=r.notes,
+                is_auto_named=bool(r.is_auto_named),
+                is_protected=bool(r.is_protected),
+                face_count=int(r.face_count or 0),
+                image_count=int(r.image_count or 0),
+                groups=person_groups.get(r.id, []),
             )
-            for person, f_count, i_count in rows
+            for r in rows
         ]
 
     def list_face_crops(self, person_id: int) -> List[PersonFaceCrop]:

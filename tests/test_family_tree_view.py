@@ -149,6 +149,9 @@ def test_photos_are_loaded_lazily(db, qtbot, tmp_path):
     assert ids["gpa"] in view._pending_photos
     view._load_visible_photos()
     assert ids["gpa"] not in view._pending_photos
+    # Photos are decoded off the UI thread (thumbnail cache) and placed when
+    # ready (perf task 4.2).
+    qtbot.waitUntil(lambda: view.photos_in_flight() == 0, timeout=5000)
     assert any(
         isinstance(it, QGraphicsPixmapItem) for it in view._scene.items()
     )

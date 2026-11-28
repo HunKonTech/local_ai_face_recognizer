@@ -128,6 +128,7 @@ class FamilyTreeView(
         self._rect_items = {}
         self._node_borders = {}
         self._pending_photos = {}
+        self._reset_photo_requests()
         self._connector_items = []
         self._connector_groups = []
         self._box_h = {}

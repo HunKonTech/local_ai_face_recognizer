@@ -30,14 +30,23 @@ class _ThumbnailSignals(QObject):
 
 
 class ThumbnailRunnable(QRunnable):
-    """Resize an image to *size*×*size* (keeping aspect ratio) in a thread-pool worker."""
+    """Thumbnail of *file_path* fitted to *size*×*size* (aspect kept), off the UI thread.
 
-    def __init__(self, file_path: str, cache_key: str, size: int = 160) -> None:
+    Goes through the shared :class:`~app.services.thumbnail_cache.ThumbnailCache`
+    (memory → disk → scaled decode), so a thumbnail is decoded once and reused
+    across panels and restarts. ``bbox`` crops a pixel box of the upright image
+    first (object thumbnails).
+    """
+
+    def __init__(
+        self, file_path: str, cache_key: str, size: int = 160, bbox=None  # noqa: ANN001
+    ) -> None:
         super().__init__()
         self.signals = _ThumbnailSignals()
         self._path = file_path
         self._key = cache_key
         self._size = size
+        self._bbox = tuple(bbox) if bbox else None
         self.setAutoDelete(True)
 
     # ------------------------------------------------------------------
@@ -50,29 +59,11 @@ class ThumbnailRunnable(QRunnable):
             self.signals.failed.emit(self._key)
 
     def _generate(self) -> None:
-        import cv2
+        from app.services.thumbnail_cache import get_thumbnail_cache
 
-        from app.utils.image_utils import load_image_bgr_normalized
-
-        img_bgr = load_image_bgr_normalized(self._path)
-        if img_bgr is None:
-            log.warning("Thumbnail: cannot load %s", self._path)
+        img = get_thumbnail_cache().load(self._path, self._size, self._bbox)
+        if img is None or img.isNull():
+            log.debug("Thumbnail: cannot load %s", self._path)
             self.signals.failed.emit(self._key)
             return
-
-        h, w = img_bgr.shape[:2]
-        if w == 0 or h == 0:
-            self.signals.failed.emit(self._key)
-            return
-
-        scale = self._size / max(w, h)
-        nw = max(1, int(w * scale))
-        nh = max(1, int(h * scale))
-
-        resized = cv2.resize(img_bgr, (nw, nh), interpolation=cv2.INTER_AREA)
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-
-        # QImage is thread-safe; QPixmap conversion happens in the main thread.
-        qimg = QImage(bytes(rgb.tobytes()), nw, nh, 3 * nw, QImage.Format_RGB888)
-        qimg = qimg.copy()  # detach from the numpy buffer
-        self.signals.ready.emit(self._key, qimg)
+        self.signals.ready.emit(self._key, img)

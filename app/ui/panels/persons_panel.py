@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt, QSize, QThreadPool, Signal
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -56,6 +57,9 @@ log = logging.getLogger(__name__)
 
 _ROLE_ID = Qt.UserRole
 _ROLE_PROTECTED = Qt.UserRole + 1
+# Item flags computed once: PySide6 enum ``|`` is slow when repeated for
+# every cell of a 1,500-row table (perf task 5.1).
+_FLAGS_RO = Qt.ItemIsSelectable | Qt.ItemIsEnabled
 _TABLE_THUMB = 40
 
 # Column layout for the persons table.
@@ -81,13 +85,33 @@ COL_PROTECTED = 18
 _COL_COUNT = 19
 
 
+class _NameOnlyEditDelegate(QStyledItemDelegate):
+    """Only the name cell of a non-protected person opens an editor.
+
+    Replaces per-cell ``setFlags`` calls (two Python→C++ calls for each of
+    ~30k cells) with one delegate check at edit time (perf task 5.1).
+    """
+
+    def __init__(self, table: QTableWidget) -> None:
+        super().__init__(table)
+        self._table = table
+
+    def createEditor(self, parent, option, index):  # noqa: ANN001, N802
+        if index.column() != COL_NAME:
+            return None
+        id_item = self._table.item(index.row(), COL_ID)
+        if id_item is None or id_item.data(_ROLE_PROTECTED):
+            return None
+        return super().createEditor(parent, option, index)
+
+
 class _NumericItem(QTableWidgetItem):
     """Table item that sorts numerically by its stored integer value."""
 
     def __init__(self, value: int) -> None:
         super().__init__(str(value))
         self._value = value
-        self.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+        self.setFlags(_FLAGS_RO)
 
     def __lt__(self, other: "QTableWidgetItem") -> bool:  # noqa: D401
         if isinstance(other, _NumericItem):
@@ -192,7 +216,12 @@ class PersonsPanel(QWidget):
         super().__init__(parent)
         self._current_person_id: Optional[int] = None
         self._current_person_name: str = ""
-        self._thumb_keys: Dict[str, int] = {}  # thumb cache key → row
+        self._thumb_keys: Dict[str, int] = {}  # thumb cache key → person id
+        # person id → its items; they follow the row when the table is sorted,
+        # so lookups never scan rows (the old scan was O(n²) per refresh).
+        self._thumb_items: Dict[int, QTableWidgetItem] = {}
+        self._id_items: Dict[int, QTableWidgetItem] = {}
+        self._row_labels: Dict[str, str] = {}
         # Set when a person changed elsewhere (e.g. the image browser or the
         # sidebar's PersonInfoDialog) while this tab was not visible; consumed
         # by showEvent so the table reloads from the DB the moment it is shown.
@@ -200,7 +229,9 @@ class PersonsPanel(QWidget):
         # Last batch move, kept so it can be undone from the notification bar.
         self._last_move_result: Optional[BulkReassignResult] = None
         self._build_ui()
-        self.refresh()
+        # Built on first show (showEvent), not while hidden at start-up
+        # (perf task 3.2).
+        self._needs_refresh = True
 
     # ------------------------------------------------------------------
     # UI construction
@@ -249,6 +280,12 @@ class PersonsPanel(QWidget):
         self._table.verticalHeader().setDefaultSectionSize(_TABLE_THUMB + 8)
         self._table.verticalHeader().setVisible(False)
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self._table.setItemDelegate(_NameOnlyEditDelegate(self._table))
+        self._table.verticalScrollBar().valueChanged.connect(self._schedule_visible_thumbs)
+        self._thumb_timer = QTimer(self)
+        self._thumb_timer.setSingleShot(True)
+        self._thumb_timer.setInterval(60)
+        self._thumb_timer.timeout.connect(self._load_visible_thumbs)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemChanged.connect(self._on_item_changed)
         self._table.itemDoubleClicked.connect(self._on_item_double_clicked)
@@ -417,13 +454,24 @@ class PersonsPanel(QWidget):
 
         # Repopulate without firing itemChanged / re-sorting mid-build.
         self._table.blockSignals(True)
+        self._table.setUpdatesEnabled(False)
         self._table.setSortingEnabled(False)
         self._table.setRowCount(0)
         self._thumb_keys.clear()
+        self._thumb_items.clear()
+        self._id_items.clear()
+        self._row_labels = {
+            "male": t("gender_male"),
+            "female": t("gender_female"),
+            "yes": t("persons_yes"),
+            "no": t("persons_no"),
+            "edit_tip": t("persons_name_edit_tip", default="Dupla kattintás az átnevezéshez"),
+        }
+        self._table.setRowCount(len(summaries))
         for row, s in enumerate(summaries):
-            self._table.insertRow(row)
             self._populate_row(row, s)
         self._table.setSortingEnabled(True)
+        self._table.setUpdatesEnabled(True)
         self._table.blockSignals(False)
 
         self._count_lbl.setText(t("persons_count", n=len(summaries)))
@@ -460,23 +508,31 @@ class PersonsPanel(QWidget):
         super().showEvent(event)
         if self._needs_refresh:
             self.refresh()
+        self._schedule_visible_thumbs()
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().resizeEvent(event)
+        self._schedule_visible_thumbs()
 
     def _populate_row(self, row: int, s: PersonSummary) -> None:
         id_item = _NumericItem(s.person_id)
         id_item.setData(_ROLE_ID, s.person_id)
         id_item.setData(_ROLE_PROTECTED, s.is_protected)
         self._table.setItem(row, COL_ID, id_item)
+        self._id_items[s.person_id] = id_item
 
         thumb_item = QTableWidgetItem()
-        thumb_item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+        thumb_item.setFlags(_FLAGS_RO)
         thumb_item.setData(_ROLE_ID, s.person_id)
         self._table.setItem(row, COL_THUMB, thumb_item)
+        self._thumb_items[s.person_id] = thumb_item
 
-        gender = ""
-        if s.gender == "male":
-            gender = t("gender_male")
-        elif s.gender == "female":
-            gender = t("gender_female")
+        labels = self._row_labels or {
+            "male": t("gender_male"), "female": t("gender_female"),
+            "yes": t("persons_yes"), "no": t("persons_no"),
+            "edit_tip": t("persons_name_edit_tip", default="Dupla kattintás az átnevezéshez"),
+        }
+        gender = labels.get(s.gender, "") if s.gender in ("male", "female") else ""
 
         text_cols = {
             COL_NAME: s.name,
@@ -494,57 +550,89 @@ class PersonsPanel(QWidget):
             COL_DEATH_PLACE: s.death_place or "",
             COL_DEATH_DATE: s.death_date or "",
             COL_NOTES: s.notes or "",
-            COL_AUTO_NAMED: t("persons_yes") if s.is_auto_named else t("persons_no"),
-            COL_PROTECTED: t("persons_yes") if s.is_protected else t("persons_no"),
+            COL_AUTO_NAMED: labels["yes"] if s.is_auto_named else labels["no"],
+            COL_PROTECTED: labels["yes"] if s.is_protected else labels["no"],
         }
+        table = self._table
         for col, value in text_cols.items():
             item = QTableWidgetItem(value)
-            item.setData(_ROLE_ID, s.person_id)
             if col == COL_NAME and not s.is_protected:
-                item.setFlags(
-                    Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsEditable
-                )
-                item.setToolTip(t("persons_name_edit_tip", default="Dupla kattintás az átnevezéshez"))
-            else:
-                item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
-            self._table.setItem(row, col, item)
+                item.setToolTip(labels["edit_tip"])
+            # No per-cell flags / role data: editing is gated by
+            # _NameOnlyEditDelegate and the person id is read from the row's
+            # id cell (perf task 5.1).
+            table.setItem(row, col, item)
 
     def _start_thumbnail_loads(self, summaries: List[PersonSummary]) -> None:
-        """Kick off async loads for the small table thumbnails."""
-        for row, s in enumerate(summaries):
-            path = s.thumbnail_path
-            if not path or not Path(path).exists():
+        """Remember thumbnail paths; rows request theirs when scrolled into view.
+
+        Starting a worker for every one of 1,500+ rows cost ~0.4-1 s of UI
+        time on first show; now only the rows in (or near) the viewport are
+        requested (perf task 5.1). No exists() here: a missing file is
+        reported by the worker, so the UI thread does no file-system calls.
+        """
+        self._pending_thumbs = {
+            s.person_id: s.thumbnail_path for s in summaries if s.thumbnail_path
+        }
+        self._schedule_visible_thumbs()
+
+    def _schedule_visible_thumbs(self, *_args) -> None:
+        if getattr(self, "_pending_thumbs", None):
+            self._thumb_timer.start()
+
+    #: Rows above/below the viewport that are preloaded.
+    _THUMB_ROW_BUFFER = 20
+
+    def _load_visible_thumbs(self) -> None:
+        pending = getattr(self, "_pending_thumbs", None)
+        if not pending:
+            return
+        table = self._table
+        first = table.rowAt(0)
+        last = table.rowAt(table.viewport().height() - 1)
+        if first < 0:
+            first = 0
+        if last < 0:
+            last = min(table.rowCount() - 1, first + 40)
+        lo = max(0, first - self._THUMB_ROW_BUFFER)
+        hi = min(table.rowCount() - 1, last + self._THUMB_ROW_BUFFER)
+        pool = QThreadPool.globalInstance()
+        for row in range(lo, hi + 1):
+            pid = self._pid_at_row(row)
+            path = pending.pop(pid, None) if pid is not None else None
+            if not path:
                 continue
-            key = f"persontbl:{s.person_id}:{path}"
-            self._thumb_keys[key] = s.person_id
+            key = f"persontbl:{pid}:{path}"
+            self._thumb_keys[key] = pid
             worker = ThumbnailRunnable(path, key, size=_TABLE_THUMB)
             worker.signals.ready.connect(self._on_table_thumb_ready)
-            QThreadPool.globalInstance().start(worker)
+            pool.start(worker)
 
     def _on_table_thumb_ready(self, key: str, img: QImage) -> None:
         person_id = self._thumb_keys.get(key)
         if person_id is None:
             return
-        icon = QIcon(QPixmap.fromImage(img))
-        for row in range(self._table.rowCount()):
-            item = self._table.item(row, COL_THUMB)
-            if item is not None and item.data(_ROLE_ID) == person_id:
-                item.setIcon(icon)
-                break
+        item = self._thumb_items.get(person_id)
+        if item is not None:
+            item.setIcon(QIcon(QPixmap.fromImage(img)))
 
     def _select_person_row(self, person_id: int) -> bool:
-        for row in range(self._table.rowCount()):
-            item = self._table.item(row, COL_ID)
-            if item is not None and item.data(_ROLE_ID) == person_id:
-                self._table.blockSignals(True)
-                self._table.selectRow(row)
-                self._table.blockSignals(False)
-                return True
-        return False
+        item = self._id_items.get(person_id)
+        if item is None or item.tableWidget() is not self._table:
+            return False
+        self._table.blockSignals(True)
+        self._table.selectRow(item.row())
+        self._table.blockSignals(False)
+        return True
 
     # ------------------------------------------------------------------
     # Selection / detail
     # ------------------------------------------------------------------
+
+    def _pid_at_row(self, row: int) -> Optional[int]:
+        item = self._table.item(row, COL_ID)
+        value = item.data(_ROLE_ID) if item is not None else None
+        return int(value) if value is not None else None
 
     def _on_selection_changed(self) -> None:
         items = self._table.selectedItems()
@@ -552,7 +640,7 @@ class PersonsPanel(QWidget):
             self._current_person_id = None
             self._clear_detail()
             return
-        person_id = items[0].data(_ROLE_ID)
+        person_id = self._pid_at_row(items[0].row())
         if person_id is not None:
             self._load_detail(int(person_id))
 
@@ -628,7 +716,7 @@ class PersonsPanel(QWidget):
         """Handle inline name edits (column COL_NAME)."""
         if item.column() != COL_NAME:
             return
-        person_id = item.data(_ROLE_ID)
+        person_id = self._pid_at_row(item.row())
         if person_id is None:
             return
         new_name = item.text().strip()
@@ -664,7 +752,7 @@ class PersonsPanel(QWidget):
         # opens the structured-data editor for convenience.
         if item.column() == COL_NAME:
             return
-        person_id = item.data(_ROLE_ID)
+        person_id = self._pid_at_row(item.row())
         if person_id is not None:
             self._open_edit_dialog(int(person_id))
 

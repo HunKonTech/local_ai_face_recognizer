@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Slot
+from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -27,6 +27,28 @@ from .helpers import (
 )
 
 log = logging.getLogger(__name__)
+
+
+class _PersonsLoadSignals(QObject):
+    done = Signal(int, object)  # generation, list[SidebarPerson]
+
+
+class _PersonsLoadJob(QRunnable):
+    """Runs the sidebar queries off the UI thread."""
+
+    def __init__(self, generation: int, loader) -> None:  # noqa: ANN001
+        super().__init__()
+        self.signals = _PersonsLoadSignals()
+        self._generation = generation
+        self._loader = loader
+
+    def run(self) -> None:
+        try:
+            persons = self._loader()
+        except Exception:  # noqa: BLE001
+            log.exception("Persons reload failed")
+            return
+        self.signals.done.emit(self._generation, persons)
 
 
 class PersonsMixin:
@@ -476,21 +498,58 @@ class PersonsMixin:
             self._status_label.setText(msg)
             log.info(msg)
 
+    #: Coalescing window for persons reloads: rapid edits trigger one reload.
+    _PERSONS_REFRESH_DELAY_MS = 120
+
     def _refresh_persons(self) -> None:
+        """Schedule a coalesced, asynchronous reload of the person lists.
+
+        The aggregate queries run on a worker thread; only applying the result
+        (sidebar diff, Persons tab staleness) runs on the UI thread. Rapid
+        successive calls collapse into one reload, and results of an older
+        generation are dropped (openspec improve-app-performance, task 5.2).
+        """
+        from PySide6.QtCore import QTimer
+
+        timer = getattr(self, "_persons_refresh_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(self._PERSONS_REFRESH_DELAY_MS)
+            timer.timeout.connect(self._start_persons_load)
+            self._persons_refresh_timer = timer
+            self._persons_generation = 0
+        timer.start()
+
+    def _start_persons_load(self) -> None:
+        from PySide6.QtCore import QThreadPool
+
+        self._persons_generation += 1
+        job = _PersonsLoadJob(self._persons_generation, self._load_sidebar_persons)
+        job.signals.done.connect(self._apply_sidebar_persons)
+        self._persons_jobs = getattr(self, "_persons_jobs", set())
+        self._persons_jobs.add(job.signals)
+        job.signals.done.connect(lambda *_a, sig=job.signals: self._persons_jobs.discard(sig))
+        QThreadPool.globalInstance().start(job)
+
+    def refresh_persons_now(self) -> None:
+        """Synchronous reload (tests, benchmarks, shutdown paths)."""
+        gen = getattr(self, "_persons_generation", 0) + 1
+        self._persons_generation = gen
+        self._apply_sidebar_persons(gen, self._load_sidebar_persons())
+
+    def _load_sidebar_persons(self) -> list:
+        """Run the sidebar queries; thread-safe (own session, plain values)."""
         # The sidebar only needs plain values (name, face count, one
-        # representative crop per person).  Loading the full Person→Face→Image
-        # ORM graph — embedding blobs included — took 15+ seconds at
-        # 5000 persons / 100k faces and ran on the UI thread after every
-        # single face assignment.  A handful of aggregate queries riding the
-        # ix_faces_person_listing covering index do the same work in
-        # milliseconds.  Crop-path repair (ensure_unique_face_crops) moved to
-        # a one-time startup background task — see _start_crop_repair_task.
+        # representative crop per person).  A handful of aggregate queries
+        # riding the ix_faces_person_listing covering index do the work in
+        # milliseconds instead of loading the Person→Face→Image ORM graph.
         from sqlalchemy import text as _sql
 
         from app.perf import timed_block
         from app.ui.panels.sidebar_panel import FaceData, SidebarPerson
 
-        with timed_block("ui.refresh_persons"):
+        with timed_block("db.load_sidebar_persons"):
             with session_scope() as session:
                 person_rows = session.execute(
                     _sql(
@@ -580,15 +639,23 @@ class PersonsMixin:
                         is_auto_named=bool(is_auto_named),
                     )
                 )
+        return persons
+
+    def _apply_sidebar_persons(self, generation: int, persons: list) -> None:
+        if generation != getattr(self, "_persons_generation", generation):
+            return  # a newer reload was started; drop this result
+        from app.perf import timed_block
+
+        with timed_block("ui.refresh_persons"):
             self._sidebar.populate(persons)
-        if hasattr(self, "_family_search"):
-            self._family_search.refresh()
-        # Keep the standalone Persons tab table in sync with edits made
-        # anywhere (image browser, sidebar dialog, batch ops).  It reloads
-        # immediately when visible, otherwise lazily on next show.
-        if hasattr(self, "_persons_panel"):
-            self._persons_panel.mark_stale()
-        self._refresh_amerge_btn()
+            if hasattr(self, "_family_search"):
+                self._family_search.refresh()
+            # Keep the standalone Persons tab table in sync with edits made
+            # anywhere (image browser, sidebar dialog, batch ops).  It reloads
+            # immediately when visible, otherwise lazily on next show.
+            if hasattr(self, "_persons_panel"):
+                self._persons_panel.mark_stale()
+            self._refresh_amerge_btn()
         log.debug("Sidebar refreshed: %d person(s)", len(persons))
 
     @Slot(int)

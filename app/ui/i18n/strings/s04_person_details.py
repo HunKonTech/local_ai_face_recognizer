@@ -627,4 +627,10 @@ STRINGS: Dict[str, Dict[str, str]] = {
                                  "hu": "Automatikus frissítés, amikor az ablak aktív lesz"},
     "ext_auto_refresh_tip": {"en": "When another window (e.g. Tree Studio) changed persons or relationships, reload the views without asking.",
                              "hu": "Ha egy másik ablak (pl. Tree Studio) személyeket vagy kapcsolatokat módosított, a nézetek kérdés nélkül frissülnek."},
+
+    # --- Thumbnail cache (improve-app-performance) ---
+    "thumb_cache_group":     {"en": "Thumbnail cache", "hu": "Bélyegkép-gyorsítótár"},
+    "thumb_cache_usage":     {"en": "Thumbnails stored on disk: {mb} MB (cleaned up automatically above 500 MB).",
+                              "hu": "Lemezen tárolt bélyegképek: {mb} MB (500 MB fölött automatikusan takarítódik)."},
+    "thumb_cache_clear_btn": {"en": "Clear thumbnail cache", "hu": "Bélyegkép-gyorsítótár törlése"},
 }

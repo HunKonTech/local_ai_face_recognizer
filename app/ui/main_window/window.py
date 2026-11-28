@@ -78,17 +78,23 @@ class MainWindow(UiBuildMixin, FoldersMixin, PipelineMixin, MaintenanceMixin, GD
 
         self._apply_window_icon()
 
-        init_db(config.db_path_resolved)
-        ensure_unknown_person()
+        from app.perf import timed_block
 
-        self._build_ui()
+        with timed_block("startup.init_db", slow_ms=float("inf")):
+            init_db(config.db_path_resolved)
+            ensure_unknown_person()
+
+        with timed_block("startup.build_ui", slow_ms=float("inf")):
+            self._build_ui()
         self._setup_external_change_watch()
         self._connect_log_handler()
         self._refresh_persons()
         self._retranslate()
-        self._restore_last_folder()
+        with timed_block("startup.restore_last_folder", slow_ms=float("inf")):
+            self._restore_last_folder()
         self._setup_tray()
-        self._image_browser.refresh()
+        with timed_block("startup.image_browser_refresh", slow_ms=float("inf")):
+            self._image_browser.refresh()
         self._check_image_library_on_startup()
         self._setup_gdrive_chip()
 

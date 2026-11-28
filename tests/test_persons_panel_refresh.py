@@ -75,10 +75,43 @@ def test_mark_stale_defers_until_shown_when_hidden(db, qtbot):
 
     panel.mark_stale()
     assert panel._needs_refresh is True
-    assert _family_code_cell(panel, gyurka) == ""  # not reloaded yet
+    # Not loaded yet: a hidden panel builds nothing until it is first shown
+    # (start-up never pays for a hidden tab; perf task 3.2).
+    assert panel._table.rowCount() == 0
 
     # Showing the tab consumes the pending refresh.
     panel.show()
     qtbot.waitExposed(panel)
     assert panel._needs_refresh is False
     assert _family_code_cell(panel, gyurka) == "7/H"
+
+
+def test_only_unprotected_name_cell_is_editable(db, qtbot):
+    from PySide6.QtWidgets import QStyleOptionViewItem, QWidget
+
+    from app.ui.panels.persons_panel import COL_NAME
+
+    with session_scope() as session:
+        free = _add_person(session, "Szabad Ferenc")
+        locked = Person(name="Ismeretlen", is_auto_named=False, is_protected=True)
+        session.add(locked)
+        session.flush()
+        locked_id = locked.id
+
+    panel = PersonsPanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    qtbot.waitExposed(panel)
+    table = panel._table
+    delegate = table.itemDelegate()
+    rows = {panel._pid_at_row(r): r for r in range(table.rowCount())}
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    opt = QStyleOptionViewItem()
+
+    def editor(row, col):
+        return delegate.createEditor(parent, opt, table.model().index(row, col))
+
+    assert editor(rows[free], COL_NAME) is not None
+    assert editor(rows[free], COL_FAMILY_CODE) is None
+    assert editor(rows[locked_id], COL_NAME) is None
