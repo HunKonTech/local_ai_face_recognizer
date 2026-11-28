@@ -1325,7 +1325,11 @@ def _build_standalone_footer_html(app_version: str) -> str:
     ver_badge = f'<span class="footer-ver">v{app_version}</span>' if app_version else ""
     from datetime import datetime, timezone
     import zoneinfo
-    now_budapest = datetime.now(zoneinfo.ZoneInfo("Europe/Budapest"))
+    try:
+        now_budapest = datetime.now(zoneinfo.ZoneInfo("Europe/Budapest"))
+    except zoneinfo.ZoneInfoNotFoundError:
+        # No IANA tz database (Windows without tzdata) → local time.
+        now_budapest = datetime.now(timezone.utc).astimezone()
     generated_str = now_budapest.strftime("%Y. %m. %d. %H:%M")
     return f"""<footer>
   <div class="footer-inner">

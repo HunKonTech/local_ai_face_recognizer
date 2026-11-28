@@ -389,6 +389,12 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           $env:TEST_REPORT_DIR = "test-reports\${{ matrix.platform }}"
+          # The self-hosted runner's default TEMP (NetworkService profile) is so
+          # deep that pytest tmp paths nested twice exceed Windows MAX_PATH (260).
+          $shortTemp = Join-Path $env:RUNNER_TEMP "t"
+          New-Item -ItemType Directory -Force -Path $shortTemp | Out-Null
+          $env:TEMP = $shortTemp
+          $env:TMP = $shortTemp
           powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\run_tests.ps1
           $status = $LASTEXITCODE
           New-Item -ItemType Directory -Force -Path $env:TEST_REPORT_DIR | Out-Null

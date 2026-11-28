@@ -24,6 +24,8 @@ dependencies = [
     # Wheels available for Python 3.9-3.12 on Linux x64/ARM64, macOS, Windows x64.
     # Falls back to tflite_runtime or tensorflow if absent (see app/embeddings/tflite_embedder.py).
     "ai-edge-litert>=1.0",
+    # Windows has no system IANA tz database; zoneinfo needs this package.
+    "tzdata>=2024.1; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
