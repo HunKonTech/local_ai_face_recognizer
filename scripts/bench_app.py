@@ -101,12 +101,51 @@ def measure_refresh(app, win, timeout: float = 15.0) -> float:  # noqa: ANN001
     return busy
 
 
+def run_jobs(db: Path) -> list:
+    """Data-heavy job paths (task 2.3): rescan, profile build, incumbents."""
+    from app.config import load_config
+    from app.db.database import session_scope
+    from app.services.scan_service import ScanService
+
+    out = []
+    cfg = load_config(None)
+    con = sqlite3.connect(db)
+    sample = con.execute("SELECT file_path FROM images ORDER BY id LIMIT 1").fetchone()
+    con.close()
+    if sample:
+        root = Path(sample[0]).parent
+        while root.parent != root and len(root.parts) > 3:
+            root = root.parent
+        if root.exists():
+            t = time.perf_counter()
+            with session_scope() as s:
+                # Writes go to the temporary copy only; the photos are read.
+                ScanService(s, cfg.scan).scan(str(root))
+            out.append((f"job: rescan {root.name[:20]}", time.perf_counter() - t, None))
+    from app.services.vector_scoring import FaceVectorScorer
+
+    with session_scope() as s:
+        rec = FaceVectorScorer(s, getattr(cfg, "recognition", None))
+        t = time.perf_counter()
+        rec._build_profiles_uncached()
+        out.append(("job: recognition profiles", time.perf_counter() - t, None))
+    from app.services.deep_recognition_service import DeepRecognitionService
+
+    with session_scope() as s:
+        svc = DeepRecognitionService.__new__(DeepRecognitionService)
+        svc._session = s
+        t = time.perf_counter()
+        svc._load_incumbents_by_image()
+        out.append(("job: recognition incumbents", time.perf_counter() - t, None))
+    return out
+
+
 def pump(app, rounds: int = 10) -> None:
     for _ in range(rounds):
         app.processEvents()
 
 
-def run(db_path: str, profile_out: str | None, keep: bool) -> int:
+def run(db_path: str, profile_out: str | None, keep: bool, jobs: bool = False) -> int:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     tmp = Path(tempfile.mkdtemp(prefix="facelocal-bench-"))
     t = time.perf_counter()
@@ -178,6 +217,11 @@ def run(db_path: str, profile_out: str | None, keep: bool) -> int:
 
     results.append(("delete 400 persons", measure_delete(db), BUDGETS["delete_400_persons_s"]))
 
+    if jobs:
+        # Wall time incl. row fetching (app.perf's SLOW SQL hook only times
+        # statement execution, so it does not see these loads in a quiet run).
+        results.extend(run_jobs(db))
+
     try:
         from app.perf import report
 
@@ -189,6 +233,9 @@ def run(db_path: str, profile_out: str | None, keep: bool) -> int:
     print(f"{'operation':<34}{'measured':>10}{'budget':>9}  ok")
     failed = 0
     for name, value, budget in results:
+        if budget is None:
+            print(f"{name:<34}{value:>9.2f}s{'':>8}   -")
+            continue
         ok = value <= budget
         failed += 0 if ok else 1
         print(f"{name:<34}{value:>9.2f}s{budget:>8.1f}s  {'yes' if ok else 'NO'}")
@@ -212,8 +259,13 @@ def main() -> int:
     parser.add_argument("--db", required=True, help="database to benchmark (copied first)")
     parser.add_argument("--profile", default=None, help="write a cProfile report here")
     parser.add_argument("--keep", action="store_true", help="keep the temporary copy")
+    parser.add_argument(
+        "--jobs", action="store_true",
+        help="also time data-heavy job paths: rescan (reads, never writes, the photo "
+        "folders), recognition profiles and incumbents",
+    )
     args = parser.parse_args()
-    code = run(args.db, args.profile, args.keep)
+    code = run(args.db, args.profile, args.keep, args.jobs)
     sys.stdout.flush()
     os._exit(code)  # skip Qt teardown of background workers
 

@@ -423,3 +423,44 @@ def test_adaptive_escalation_skipped_when_strict_succeeds(tmp_path):
 
     # _DummyDetector returns 2 faces at any threshold → strict pass already wins.
     assert len(dets) == 2
+
+
+def test_detection_commits_in_batches_and_persists_everything(monkeypatch, tmp_path):
+    """Long runs commit every COMMIT_EVERY images (plus a final commit), not
+    after each image, and every image still ends up processed (perf 2.3)."""
+    db_path = tmp_path / "faces.db"
+    init_db(db_path)
+    image_path = tmp_path / "p.jpg"
+    assert cv2.imwrite(str(image_path), np.full((240, 320, 3), 255, np.uint8))
+    with session_scope() as session:
+        ids = []
+        for i in range(12):
+            img = Image(file_path=str(image_path) + f"?{i}", file_hash=f"h{i}",
+                        file_mtime=0.0)
+            session.add(img)
+            session.flush()
+            ids.append(img.id)
+    monkeypatch.setattr(
+        "app.services.detection_service.save_face_crop",
+        lambda *a, **k: Path(tmp_path) / "crop.jpg",
+    )
+    monkeypatch.setattr(
+        "app.services.detection_service.load_image_bgr",
+        lambda *_a, **_k: np.full((240, 320, 3), 255, np.uint8),
+        raising=False,
+    )
+    monkeypatch.setattr(DetectionService, "COMMIT_EVERY", 5)
+    monkeypatch.setattr(DetectionService, "COMMIT_SECONDS", 3600.0)
+    cfg = AppConfig(base_dir=str(tmp_path))
+    cfg.storage.db_path = str(db_path)
+    cfg.storage.crops_dir = "crops"
+
+    with session_scope() as session:
+        service = DetectionService(session=session, detector=_DummyDetector(), config=cfg)
+        commits = []
+        real_commit = session.commit
+        monkeypatch.setattr(session, "commit", lambda: (commits.append(1), real_commit())[1])
+        service.process(ids)
+        assert len(commits) == 3  # after image 5, after image 10, final
+    with session_scope() as session:
+        assert session.query(Image).filter(Image.detection_done == True).count() == 12  # noqa: E712

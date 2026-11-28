@@ -135,6 +135,9 @@ class EmbeddingService:
 
                 self._session.commit()
 
+        from app.db.database import checkpoint_wal
+
+        checkpoint_wal()
         log.info("Embedding complete: %d / %d face(s) embedded", embedded, total)
         return embedded
 

@@ -9,7 +9,7 @@
 
 - [x] 2.1 Add indexes on `auto_assignments.previous_person_id`, `auto_assignments.corrected_person_id`, `recognition_merge_log.matched_person_id`, `family_tree_settings.default_root_person_id`, `images.place_id`, `object_match_suggestions.created_occurrence_id`, `object_match_suggestions.source_occurrence_id` (models + idempotent migration); verify deleting 400 persons on a copy of the reference DB drops from ≈35 s to < 0.5 s.
 - [x] 2.2 Add `tests/test_fk_indexes.py`: every FK column in a fresh DB has a leading index; verify it fails when one index is removed.
-- [ ] 2.3 Change bulk embedding / feature loads to column-only chunked queries and batch long write jobs (design D7); verify the slow-SQL warnings for `face_blobs` / `image_features` / `images` loads disappear in the benchmark log.
+- [x] 2.3 Change bulk embedding / feature loads to column-only chunked queries and batch long write jobs (design D7); verify the slow-SQL warnings for `face_blobs` / `image_features` / `images` loads disappear in the benchmark log.
 
 ## 3. Start-up
 

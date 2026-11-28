@@ -135,6 +135,17 @@ class ScanService:
 
         new_or_changed: List[int] = []
 
+        # One column-only query instead of a full Image row load per file:
+        # on a rescan nearly every file is unchanged and already processed,
+        # and 13k per-file lookups were the most frequent slow statement in
+        # the logs (openspec improve-app-performance, task 2.3).
+        self._known = {
+            fp: (mtime, bool(done), rel is not None)
+            for fp, mtime, done, rel in self._session.query(
+                Image.file_path, Image.file_mtime, Image.detection_done, Image.relative_path
+            )
+        }
+
         for idx, path in enumerate(paths, start=1):
             self._progress_cb(idx, total, str(path))
 
@@ -176,6 +187,14 @@ class ScanService:
         relative_path: Optional[str] = None
         if self._library_svc is not None:
             relative_path = self._library_svc.make_relative(path)
+
+        # Fast path: unchanged, fully processed file with nothing to back-fill.
+        known = getattr(self, "_known", {}).get(str(path))
+        if known is not None:
+            known_mtime, known_done, has_relative = known
+            if known_mtime == mtime and known_done and (has_relative or relative_path is None):
+                log.debug("Skipping unchanged file: %s", path.name)
+                return None
 
         # Primary lookup: absolute file_path (fast, covers same-machine case).
         existing: Optional[Image] = (
