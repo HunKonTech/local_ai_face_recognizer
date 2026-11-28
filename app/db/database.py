@@ -965,6 +965,10 @@ def _migrate_add_indexes(engine: Engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_family_tree_settings_default_root_person_id "
         "ON family_tree_settings(default_root_person_id)",
         "CREATE INDEX IF NOT EXISTS ix_images_place_id ON images(place_id)",
+        # Scan lookups: relative-path re-attach and moved-file re-link by hash
+        # did a full images scan per new file without these (perf task 2.3).
+        "CREATE INDEX IF NOT EXISTS ix_images_relative_path ON images(relative_path)",
+        "CREATE INDEX IF NOT EXISTS ix_images_file_hash ON images(file_hash)",
         "CREATE INDEX IF NOT EXISTS ix_object_match_suggestions_source_occurrence_id "
         "ON object_match_suggestions(source_occurrence_id)",
         "CREATE INDEX IF NOT EXISTS ix_object_match_suggestions_created_occurrence_id "
@@ -1221,6 +1225,21 @@ def ensure_unknown_person() -> None:
                 )
             )
             log.info("Created protected person: '%s'", UNKNOWN_PERSON_NAME)
+
+
+def checkpoint_wal() -> None:
+    """Fold the WAL back into the DB after a long write job (non-blocking).
+
+    PASSIVE never waits for readers or writers; it just keeps the WAL from
+    growing so later commits and readers stay fast (perf task 2.3).
+    """
+    if _engine is None:
+        return
+    try:
+        with _engine.connect() as conn:
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(PASSIVE)")
+    except Exception:  # noqa: BLE001 - housekeeping only
+        log.debug("WAL checkpoint skipped", exc_info=True)
 
 
 def get_engine() -> Engine:
