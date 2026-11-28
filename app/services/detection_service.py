@@ -133,6 +133,10 @@ class DetectionService:
                        variants per image and uses a lower confidence threshold.
     """
 
+    #: Commit batching for long detection runs (see :meth:`process`).
+    COMMIT_EVERY = 25
+    COMMIT_SECONDS = 2.0
+
     def __init__(
         self,
         session: Session,
@@ -176,6 +180,15 @@ class DetectionService:
                 backend=self._detector.backend_name,
             )
 
+        # Commit in small batches (every COMMIT_EVERY images or
+        # COMMIT_SECONDS) instead of after every image: thousands of separate
+        # commits on the archive drive stalled long runs. A crash loses at
+        # most one batch, whose images simply stay "not detected" and are
+        # redone next run (openspec improve-app-performance, task 2.3).
+        import time as _time
+
+        pending = 0
+        last_commit = _time.monotonic()
         for idx, image_id in enumerate(image_ids, start=1):
             image: Optional[Image] = self._session.get(Image, image_id)
             if image is None:
@@ -194,8 +207,19 @@ class DetectionService:
                     self._run_logger.log_error(display_path, exc)
             finally:
                 image.detection_done = True
-                self._session.commit()
+                pending += 1
+                if (
+                    pending >= self.COMMIT_EVERY
+                    or _time.monotonic() - last_commit >= self.COMMIT_SECONDS
+                ):
+                    self._session.commit()
+                    pending = 0
+                    last_commit = _time.monotonic()
 
+        self._session.commit()
+        from app.db.database import checkpoint_wal
+
+        checkpoint_wal()
         log.info("Detection complete: %d face(s) across %d image(s)", total_faces, total)
         if self._run_logger:
             self._run_logger.finish(total_faces=total_faces, total_images=total)
