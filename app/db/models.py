@@ -58,7 +58,7 @@ class Image(Base):
     )
 
     # SHA-256 hex digest of file content — used to skip unchanged files
-    file_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
 
     # os.path.getmtime() value at index time
     file_mtime: Mapped[float] = mapped_column(Float, nullable=False)
