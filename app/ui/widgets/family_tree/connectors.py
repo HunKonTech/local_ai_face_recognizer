@@ -9,6 +9,13 @@ from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsRectItem, QGraphicsSimpleTextItem
 
 from app.ui.widgets.family_tree.geometry import _bus_tracks, _marriage_label
+from app.ui.widgets.family_tree.line_styles import (
+    DEFAULT,
+    add_decorations,
+    couple_spec,
+    make_pen,
+    parent_spec,
+)
 from app.ui.widgets.family_tree.style import (
     _ANCESTOR_BORDER,
     _DESCENDANT_BORDER,
@@ -55,19 +62,25 @@ class _ConnectorsMixin:
                 else:
                     lx, ly, rx, ry = sx, sy, x, y
                 half = self._box_h.get(pid, self.BOX_H) / 2
-                item = self._add_line_path([
-                    (lx + self.BOX_W, ly + half),
-                    (rx, ry + half),
-                ])
+                p0, p1 = (lx + self.BOX_W, ly + half), (rx, ry + half)
+                spec = couple_spec((getattr(graph, "couple_status", None) or {}).get(key))
+                item = self._add_line_path([p0, p1])
+                item.setPen(make_pen(spec, _LINE))
                 self._connector_items.append(
-                    {"item": item, "kind": "spouse", "pair": frozenset([pid, spouse])}
+                    {"item": item, "kind": "spouse", "pair": frozenset([pid, spouse]),
+                     "spec": spec}
                 )
+                if spec.has_middle_marks or spec.companion is not None:
+                    self._decor_items.extend(add_decorations(self._scene, spec, p0, p1, _LINE))
 
-                # Marriage date label centred ON the horizontal spouse line.
+                # Marriage date label centred ON the horizontal spouse line
+                # (above it when the line carries slashes / marks).
                 label = _marriage_label(*graph.marriage(pid, spouse))
                 if label:
                     mid_x = (lx + self.BOX_W + rx) / 2
                     line_y = (ly + ry) / 2 + half
+                    if spec.has_middle_marks:
+                        line_y -= 14
                     self._add_edge_label(mid_x, line_y, label)
 
         # --- Parent → children: group siblings by their canonical couple so they
@@ -113,7 +126,8 @@ class _ConnectorsMixin:
             drop_x = sum(c[0] for c in parent_centers) / len(parent_centers)
             # Bottom edge of the parents' row.
             py = max(
-                positions[p][1] + self._box_h.get(p, self.BOX_H) for p in parents_in_pos
+                positions[p][1] + self._stack_h.get(p, self._box_h.get(p, self.BOX_H))
+                for p in parents_in_pos
             )
             children_sorted = sorted(children, key=lambda c: positions[c][0])
             child_x = {
@@ -180,14 +194,28 @@ class _ConnectorsMixin:
                 )
 
             # Individual vertical drops from the bus to each child box.
+            kinds_of = getattr(graph, "parent_kind", None) or {}
             for child_id in children_sorted:
                 cx = child_x[child_id]
                 cy = positions[child_id][1]
-                item = self._add_line_path([(cx, bus_y), (cx, cy)])
-                self._connector_items.append(
-                    {"item": item, "kind": "group", "group": gidx,
-                     "role": "childdrop", "child": child_id}
-                )
+                kinds = [kinds_of.get((p, child_id)) for p in parents_in_pos]
+                # One drop per parent kind: equal kinds share the line, differing
+                # kinds get side-by-side lines (left parent's kind on the left).
+                lanes = [kinds[0]] if len(set(kinds)) <= 1 else kinds
+                for lane, kind in enumerate(lanes):
+                    shift = (lane - (len(lanes) - 1) / 2) * 5.0
+                    p0, p1 = (cx + shift, bus_y), (cx + shift, cy)
+                    spec = parent_spec(kind)
+                    item = self._add_line_path([p0, p1])
+                    item.setPen(make_pen(spec, _LINE))
+                    self._connector_items.append(
+                        {"item": item, "kind": "group", "group": gidx,
+                         "role": "childdrop", "child": child_id, "spec": spec}
+                    )
+                    if spec.has_middle_marks or spec.companion is not None:
+                        self._decor_items.extend(
+                            add_decorations(self._scene, spec, p0, p1, _LINE)
+                        )
 
     def _draw_friend_lines(self, graph, positions) -> None:
         """Dashed friend -> anchor links (excluded from lineage recolouring).
@@ -304,9 +332,9 @@ class _ConnectorsMixin:
                     color = _DESCENDANT_BORDER
                 elif up_child is not None:
                     color = self._up_color_for(it, g, up_child)
-            pen = QPen(color)
-            pen.setWidth(3 if color is not _LINE else 2)
-            it["item"].setPen(pen)
+            it["item"].setPen(
+                make_pen(it.get("spec", DEFAULT), color, highlight=color is not _LINE)
+            )
 
     def _up_color_for(self, it: dict, g: int, up_child: int) -> QColor:
         """Colour for a group connector when the group is on S's ancestor line.

@@ -24,6 +24,7 @@ from app.services.family_service import (
     REL_PARENT_CHILD,
     REL_SPOUSE,
     FamilyService,
+    effective_deceased,
 )
 
 # How the second person relates to the first in a LineagePath.
@@ -63,6 +64,27 @@ class FamilyTreeNode:
     birth_date: Optional[str] = None
     death_date: Optional[str] = None
     thumbnail_path: Optional[str] = None
+    # Genogram (add-genogram-style): effective deceased (flag or death date)
+    # and optional gender identity.
+    is_deceased: bool = False
+    gender_identity: Optional[str] = None
+
+
+@dataclass
+class PetNode:
+    """A pet (tagged object with pet data) drawn beside its owners."""
+
+    object_id: int
+    name: str
+    species: Optional[str] = None
+    sex: Optional[str] = None
+    birth_date: Optional[str] = None
+    death_date: Optional[str] = None
+    owner_ids: tuple[int, ...] = ()
+
+    @property
+    def is_deceased(self) -> bool:
+        return bool((self.death_date or "").strip())
 
 
 @dataclass
@@ -86,6 +108,14 @@ class FamilyTreeGraph:
     # lines to draw, and satellite friend -> layout neighbour it sits beside.
     friend_edges: list[tuple[int, int]] = field(default_factory=list)
     satellites: dict[int, int] = field(default_factory=dict)
+    # Genogram data (add-genogram-style). couple_status keyed by the sorted
+    # spouse pair; parent_kind by (parent, child); spouse_order: a person's
+    # spouses in effective marriage order (first marriage first); pets by
+    # owner id (only filled by FamilyTreeService.attach_pets).
+    couple_status: dict[tuple[int, int], str] = field(default_factory=dict)
+    parent_kind: dict[tuple[int, int], str] = field(default_factory=dict)
+    spouse_order: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    pets: dict[int, tuple["PetNode", ...]] = field(default_factory=dict)
 
     def marriage(
         self, person_id_a: int, person_id_b: int
@@ -687,6 +717,12 @@ class FamilyTreeService:
                 out[tuple(sorted((a_id, b_id)))] = (start, end, place)
         return out
 
+    def attach_pets(self, graph: FamilyTreeGraph) -> None:
+        """Fill ``graph.pets`` for owners in the graph (only when pets are shown)."""
+        from app.services.family_tree_genogram import attach_pets
+
+        attach_pets(self._session, graph)
+
     def _member_flags(self) -> dict[int, bool]:
         rows = self._session.query(
             Person.id, Person.is_family_tree_member
@@ -723,6 +759,9 @@ class FamilyTreeService:
         graph = FamilyTreeGraph(
             root_id=root_id, marriages=self._marriage_dates(included)
         )
+        from app.services.family_tree_genogram import attach_relationship_types
+
+        attach_relationship_types(self._session, graph, included, persons)
         self._attach_friends(graph, included, generations)
         for pid, generation in generations.items():
             person = persons.get(pid)
@@ -740,6 +779,8 @@ class FamilyTreeService:
                 family_code=person.family_code,
                 birth_date=person.birth_date,
                 death_date=person.death_date,
+                is_deceased=effective_deceased(person.is_deceased, person.death_date),
+                gender_identity=person.gender_identity,
                 # Explicit thumbnail wins; otherwise fall back to the person's
                 # best face crop so every box shows a photo when one exists.
                 thumbnail_path=person.thumbnail_path or crops.get(pid),
@@ -776,6 +817,8 @@ class FamilyTreeService:
                 birth_date=p.birth_date,
                 death_date=p.death_date,
                 thumbnail_path=p.thumbnail_path or crops.get(p.id),
+                is_deceased=effective_deceased(p.is_deceased, p.death_date),
+                gender_identity=p.gender_identity,
             )
 
     def _representative_crops(self, person_ids: set[int]) -> dict[int, str]:

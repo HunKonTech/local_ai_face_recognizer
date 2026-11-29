@@ -282,3 +282,32 @@ def test_face_local_panel_friend_toggle_persists(db, qtbot, monkeypatch, tmp_pat
     again = FamilyTreePanel()
     qtbot.addWidget(again)
     assert again._friends_check.isChecked()
+
+
+def test_genogram_options_in_studio(win, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    ids, _job = _seed()
+    win.new_view("#Kiss#")
+    assert win.tree.render_options().style == "boxes"
+    win._style_acts["genogram"].trigger()
+    assert win.state.style == "genogram" and win.tree.render_options().is_genogram
+    win._act_pets.setChecked(True)
+    win._act_gender_identity.setChecked(True)
+    assert win.state.show_pets and win.state.show_gender_identity
+    menu = win.build_box_menu(ids["Son"])
+    texts = [a.text() for a in menu.actions()]
+    from app.ui.i18n import t
+
+    assert t("ft_set_index_person") in texts
+    win.set_index_person(ids["Son"])
+    assert win.tree.render_options().index_person_id == ids["Son"]
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Geno", True))
+    assert win.save_view_as()
+    vid = win.view_id
+    win.new_view("#Kiss#")
+    assert win.state.style == "boxes"
+    win._dirty = False
+    win.open_view(vid)
+    assert win.state.style == "genogram" and win.state.index_person_id == ids["Son"]
+    assert win._style_acts["genogram"].isChecked() and win._act_pets.isChecked()

@@ -90,7 +90,7 @@ class ExternalChangesMixin:
                 panel = getattr(self, name, None)
                 if panel is not None:
                     panel.refresh()
-        elif "relationship" in kinds or "view" in kinds:
+        elif kinds & {"relationship", "view", "pet"}:
             panel = getattr(self, "_family_tree_panel", None)
             if panel is not None:
                 panel.refresh()

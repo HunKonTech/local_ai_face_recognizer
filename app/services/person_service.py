@@ -16,7 +16,14 @@ from typing import List, Optional
 from sqlalchemy import distinct, func, or_
 from sqlalchemy.orm import Session
 
-from app.db.models import Face, Image, Person, PersonGroup, PersonGroupMembership
+from app.db.models import (
+    GENDER_IDENTITIES,
+    Face,
+    Image,
+    Person,
+    PersonGroup,
+    PersonGroupMembership,
+)
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +95,8 @@ class PersonService:
         "death_place",
         "death_date",
         "notes",
+        "is_deceased",
+        "gender_identity",
     )
 
     def __init__(self, session: Session) -> None:
@@ -281,6 +290,10 @@ class PersonService:
                 continue
             if isinstance(value, str):
                 value = value.strip() or None
+            if key == "is_deceased":
+                value = bool(value)
+            elif key == "gender_identity" and value not in GENDER_IDENTITIES:
+                value = None
             setattr(person, key, value)
         self._session.flush()
         if "family_code" in fields:

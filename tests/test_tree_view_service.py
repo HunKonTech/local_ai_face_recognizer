@@ -301,3 +301,55 @@ def test_collapse_up_hides_ancestors_but_keeps_root_line():
     assert ancestor_collapsible_ids(g, state, P) == {P}
     assert TreeViewState.from_json(state.to_json()).collapsed_up == {P}
     assert reveal(g, state, R, P) and P not in state.collapsed_up
+
+
+# --- Genogram display options (add-genogram-style) --------------------------
+
+def test_genogram_options_round_trip(db):
+    from app.services.tree_view_service import render_options_for
+
+    with session_scope() as s:
+        a, b = _people(s, ("A", "C1", None), ("B", "C2", None))
+        st = TreeViewState(root=RootRef(a), style="genogram", index_person_id=b,
+                           show_gender_identity=True, show_pets=True)
+        svc = TreeViewService(s)
+        loaded = svc.load(svc.save("Geno", st).id)
+        assert (loaded.style, loaded.index_person_id) == ("genogram", b)
+        assert loaded.show_gender_identity and loaded.show_pets
+        opts = render_options_for(loaded)
+        assert opts.is_genogram and opts.index_person_id == b and opts.show_pets
+        res = svc.import_document(svc.export_document("Geno2", st))
+        assert res.unmatched == []
+        assert svc.load(res.view_id).index_person_id == b
+
+
+def test_view_without_genogram_keys_uses_defaults():
+    st = TreeViewState.from_json({"root": {"personId": 3}})
+    assert st.style == "boxes" and st.index_person_id is None
+    assert not st.show_gender_identity and not st.show_pets
+    assert TreeViewState.from_json({"style": "bogus"}).style == "boxes"
+
+
+def test_unmatched_index_person_reported_and_dropped(db):
+    with session_scope() as s:
+        (a,) = _people(s, ("A", "C1", None))
+        doc = TreeViewState(root=RootRef(a), index_person_id=950).to_json()
+        doc["persons"] = {
+            str(a): {"name": "A", "familyCode": "C1"},
+            "950": {"name": "Ghost", "familyCode": "Z9"},
+        }
+        svc = TreeViewService(s)
+        res = svc.import_document(doc, name="I")
+        assert [u["name"] for u in res.unmatched] == ["Ghost"]
+        st = svc.load(res.view_id)
+        assert st.index_person_id is None and st.root.person_id == a
+
+
+def test_index_person_deleted_since_save(db):
+    with session_scope() as s:
+        a, b = _people(s, ("A", None, None), ("B", None, None))
+        vid = TreeViewService(s).save("V", TreeViewState(root=RootRef(a), index_person_id=b)).id
+    with session_scope() as s:
+        s.delete(s.get(Person, b))
+    with session_scope() as s:
+        assert TreeViewService(s).load(vid).index_person_id is None

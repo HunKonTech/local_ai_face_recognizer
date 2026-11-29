@@ -43,6 +43,7 @@ from app.ui.dialogs.family_tree_editor_dialog import (
 )
 from app.ui.dialogs.person_picker_dialog import PersonPickerDialog
 from app.ui.i18n import t
+from app.ui.panels.family_tree_genogram import GenogramControlsMixin
 from app.ui.widgets.family_tree_view import FamilyTreeView
 from app.ui.widgets.flow_layout import FlowContainer
 
@@ -72,7 +73,7 @@ def _show_friends_setting() -> bool:
         return False
 
 
-class FamilyTreePanel(QWidget):
+class FamilyTreePanel(GenogramControlsMixin, QWidget):
     """View the family tree and launch the relationship editor."""
 
     # Emitted when relationships/membership change so the main window can
@@ -125,6 +126,8 @@ class FamilyTreePanel(QWidget):
         self._friends_check.setChecked(_show_friends_setting())
         self._friends_check.toggled.connect(self._on_friends_toggled)
         controls.addWidget(self._friends_check)
+        controls.addWidget(_vline())
+        self._build_genogram_controls(controls)
         controls.addWidget(_vline())
         self._regenerate_btn = QPushButton()
         self._regenerate_btn.clicked.connect(self._on_regenerate)
@@ -272,6 +275,7 @@ class FamilyTreePanel(QWidget):
         self._non_members_check.setText(t("ft_show_non_members"))
         self._friends_check.setText(t("ft_show_friends"))
         self._friends_check.setToolTip(t("ft_show_friends_tip"))
+        self._retranslate_genogram()
         self._regenerate_btn.setText(t("ft_regenerate"))
         self._regenerate_btn.setToolTip(t("ft_regenerate_tip"))
         self._refresh_btn.setText(t("ft_refresh"))
@@ -335,6 +339,8 @@ class FamilyTreePanel(QWidget):
         whole_act = None
         if self._root_id is not None:
             whole_act = menu.addAction(t("ft_show_whole"))
+        menu.addSeparator()
+        self._add_index_actions(menu, int(person_id))
         chosen = menu.exec(global_pos)
         if chosen is focus_act:
             self._focus_on(int(person_id))
@@ -398,8 +404,13 @@ class FamilyTreePanel(QWidget):
             from app.services.tree_view_service import apply_friends
 
             apply_friends(graph, graph, "all")
+        if self._render_opts.show_pets:
+            with session_scope() as session:
+                FamilyTreeService(session).attach_pets(graph)
         self._graph = graph
-        self._tree.set_graph(graph, focus_id=self._root_id, selected_id=selected)
+        self._tree.set_graph(
+            graph, focus_id=self._root_id, selected_id=selected, options=self._render_opts
+        )
 
         # Keep the detail panel in sync with the (re)rendered selection.
         if selected is not None and selected in graph.nodes:

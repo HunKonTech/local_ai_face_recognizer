@@ -435,3 +435,90 @@ def test_search_suggestions_include_objects(db):
     with session_scope() as s:
         suggestions = FamilyService(s).get_search_suggestions("klot")
         assert any(t == "object" and v == "Klotild" for v, t, _ in suggestions)
+
+
+# --- Pets (add-genogram-style) ------------------------------------------------
+
+def test_mark_unmark_and_owners(db):
+    from app.db.models import Pet
+    from app.services.pet_service import PetData, PetService
+
+    with session_scope() as s:
+        svc = ObjectService(s)
+        obj = svc.create_object("Dsin")
+        owner = Person(name="Pósa Jenő", is_auto_named=False)
+        maker = Person(name="Maker", is_auto_named=False)
+        s.add_all([owner, maker])
+        s.flush()
+        svc.add_person_link(obj.id, owner.id, OBJECT_ROLE_OWNER)
+        svc.add_person_link(obj.id, maker.id, "creator")
+        pets = PetService(s)
+        pets.set_pet(obj.id, PetData(species=" dog ", sex="male", birth_date="2012"))
+        s.commit()
+        oid, owner_id = obj.id, owner.id
+    with session_scope() as s:
+        pets = PetService(s)
+        assert pets.get_pet(oid) == PetData("dog", "male", "2012", None)
+        assert pets.owner_ids(oid) == [owner_id]
+        assert pets.clear_pet(oid)
+        s.commit()
+    with session_scope() as s:
+        assert s.get(Pet, oid) is None
+        assert s.get(TaggedObject, oid) is not None
+        assert len(ObjectService(s).get_object_persons(oid)) == 2
+
+
+def test_merge_moves_pet_data(db):
+    from app.services.pet_service import PetData, PetService
+
+    with session_scope() as s:
+        svc = ObjectService(s)
+        a, b, c = svc.create_object("A"), svc.create_object("B"), svc.create_object("C")
+        pets = PetService(s)
+        pets.set_pet(a.id, PetData(species="cat"))
+        pets.set_pet(c.id, PetData(species="dog"))
+        s.commit()
+        ids = a.id, b.id, c.id
+    with session_scope() as s:
+        ObjectService(s).merge_objects([ids[0]], ids[1])  # pet into non-pet
+        ObjectService(s).merge_objects([ids[1]], ids[2])  # into a pet: keeps own
+        s.commit()
+    with session_scope() as s:
+        assert PetService(s).get_pet(ids[2]).species == "dog"
+        assert PetService(s).get_pet(ids[1]) is None
+
+
+def test_object_dialog_marks_and_unmarks_pet(db, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from app.services.pet_service import PetService
+    from app.ui.dialogs.object_info_dialog import ObjectInfoDialog
+
+    with session_scope() as s:
+        oid = ObjectService(s).create_object("Dsin").id
+        s.commit()
+    dlg = ObjectInfoDialog(oid)
+    qtbot.addWidget(dlg)
+    assert not dlg._pet_check.isChecked() and dlg._pet_form_host.isHidden()
+    dlg._pet_check.setChecked(True)
+    dlg._species.setText("kutya")
+    dlg._sex.setCurrentIndex(dlg._sex.findData("female"))
+    dlg._pet_death.setText("2024")
+    dlg.accept()
+    with session_scope() as s:
+        pet = PetService(s).get_pet(oid)
+        assert (pet.species, pet.sex, pet.death_date) == ("kutya", "female", "2024")
+
+    dlg2 = ObjectInfoDialog(oid)
+    qtbot.addWidget(dlg2)
+    assert dlg2._pet_check.isChecked() and dlg2._species.text() == "kutya"
+    dlg2._pet_check.setChecked(False)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    dlg2.accept()  # declined: nothing removed
+    with session_scope() as s:
+        assert PetService(s).get_pet(oid) is not None
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    dlg2.accept()
+    with session_scope() as s:
+        assert PetService(s).get_pet(oid) is None
+        assert s.get(TaggedObject, oid).name == "Dsin"

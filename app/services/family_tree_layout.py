@@ -92,12 +92,14 @@ def compute_layout(
     box_w: float,
     gap: float,
     group_gap: Optional[float] = None,
+    spouse_order: Optional[dict[int, Sequence[int]]] = None,
 ) -> dict[int, tuple[float, int]]:
     """Return ``{person_id: (left_x, band_index)}`` for every node.
 
     ``gap`` separates spouses and siblings, ``group_gap`` (default ``2*gap``)
     separates blocks that do not share parents. Band 0 is the oldest
-    generation; ``left_x`` starts at 0.
+    generation; ``left_x`` starts at 0. ``spouse_order`` (person -> spouses,
+    first marriage first) puts earlier partners left where the layout allows.
     """
     by_id = {n.person_id: n for n in nodes}
     if not by_id:
@@ -130,6 +132,7 @@ def compute_layout(
         xs = _layout_component(
             comp, band, parents, children, spouses, key,
             box_w=box_w, gap=gap, group_gap=group_gap,
+            spouse_order=spouse_order or {},
         )
         left = min(xs.values())
         right = max(xs.values()) + box_w
@@ -221,8 +224,20 @@ def _isotonic(targets: list[float], weights: list[float]) -> list[float]:
     return out
 
 
+def _respects_marriage_order(order: list[int], spouse_order) -> int:
+    """+1 per hub whose first/last partners are left-to-right, -1 if reversed."""
+    pos = {p: i for i, p in enumerate(order)}
+    score = 0
+    for hub in order:
+        seq = [s for s in spouse_order.get(hub, ()) if s in pos]
+        if len(seq) >= 2:
+            score += 1 if pos[seq[0]] < pos[seq[-1]] else -1
+    return score
+
+
 def _layout_component(
-    comp, band, parents, children, spouses, key, *, box_w, gap, group_gap
+    comp, band, parents, children, spouses, key, *, box_w, gap, group_gap,
+    spouse_order=None,
 ) -> dict[int, float]:
     """Left x per person of one connected branch."""
     step = box_w + gap
@@ -305,6 +320,10 @@ def _layout_component(
             }
             pref = {m: (wanted.get(m, x.get(m, fallback)), key[m]) for m in block}
             order = _chain(block, spouses, pref)
+            # Earlier marriages to the left, unless two or more members are
+            # pinned under their parents (mirroring would cross their lines).
+            if spouse_order and len(wanted) <= 1 and _respects_marriage_order(order, spouse_order) < 0:
+                order.reverse()
             offs = member_offsets(order)
             if wanted:
                 desired = sum(wanted[m] - offs[m] for m in wanted) / len(wanted)

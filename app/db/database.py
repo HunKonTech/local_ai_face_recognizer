@@ -124,6 +124,8 @@ def _migrate_add_columns(engine: Engine) -> None:
             ("is_protected",         "BOOLEAN NOT NULL DEFAULT 0"),
             ("thumbnail_is_manual",  "BOOLEAN NOT NULL DEFAULT 0"),
             ("is_family_tree_member", "BOOLEAN NOT NULL DEFAULT 1"),
+            ("is_deceased",          "BOOLEAN NOT NULL DEFAULT 0"),
+            ("gender_identity",      "VARCHAR(16)"),
         ],
         "places": [
             ("thumbnail_is_manual",     "BOOLEAN NOT NULL DEFAULT 0"),
@@ -152,6 +154,10 @@ def _migrate_add_columns(engine: Engine) -> None:
             ("start_date", "VARCHAR(64)"),
             ("end_date", "VARCHAR(64)"),
             ("marriage_place", "VARCHAR(512)"),
+            ("couple_status", "VARCHAR(24)"),
+            ("parent_kind", "VARCHAR(16)"),
+            ("order_a", "INTEGER"),
+            ("order_b", "INTEGER"),
         ],
         "faces": [
             ("assignment_source", "VARCHAR(32)"),
@@ -659,6 +665,23 @@ def _migrate_object_tagging(engine: Engine) -> None:
             text(
                 "CREATE INDEX IF NOT EXISTS ix_object_aliases_object "
                 "ON object_aliases(object_id)"
+            )
+        )
+        # Pet data per object (add-genogram-style).
+        conn.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS pets (
+                    object_id  INTEGER PRIMARY KEY
+                        REFERENCES tagged_objects(id) ON DELETE CASCADE,
+                    species    VARCHAR(64),
+                    sex        VARCHAR(8),
+                    birth_date VARCHAR(64),
+                    death_date VARCHAR(64),
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
             )
         )
     log.debug("Migration: object tagging tables ensured")

@@ -15,6 +15,7 @@ from . import (
     s08_simplified_scan_dialog_workf,
     s09_keyboard_shortcuts_settings,
     s10_tree_studio,
+    s11_genogram,
 )
 
 _PARTS = (
@@ -28,6 +29,7 @@ _PARTS = (
     s08_simplified_scan_dialog_workf,
     s09_keyboard_shortcuts_settings,
     s10_tree_studio,
+    s11_genogram,
 )
 
 

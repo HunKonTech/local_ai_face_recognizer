@@ -58,6 +58,7 @@ register_watched_table("relationships", "relationship")
 register_watched_table("person_field_definitions", "field")
 register_watched_table("person_field_values", "person", "person_id")
 register_watched_table("family_tree_views", "view")
+register_watched_table("pets", "pet", "object_id")
 
 
 def _now_sql() -> str:
