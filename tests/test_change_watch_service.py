@@ -246,3 +246,19 @@ def test_real_second_process_is_detected(db, tmp_path):
     subprocess.run([sys.executable, str(script), str(db), str(pid)],
                    check=True, timeout=120, env=env)
     assert mine.changes_since_cursor().counts() == {"person": 1}
+
+
+def test_pet_write_is_logged(db):
+    from app.db.models import Pet, TaggedObject
+
+    with session_scope() as s:
+        obj = TaggedObject(name="Dsin")
+        s.add(obj)
+        s.flush()
+        s.add(Pet(object_id=obj.id))
+        oid = obj.id
+    with session_scope() as s:
+        s.execute(text("DELETE FROM change_log"))
+    with session_scope() as s:
+        s.get(Pet, oid).death_date = "2024"
+    assert ("pets", oid, "U", PROCESS_ORIGIN) in _log_rows()

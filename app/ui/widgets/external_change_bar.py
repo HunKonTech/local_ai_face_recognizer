@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolBut
 from app.ui.i18n import t
 
 # Display order of change kinds in the summary.
-_KIND_ORDER = ("person", "relationship", "field", "view")
+_KIND_ORDER = ("person", "relationship", "field", "view", "pet")
 
 
 def summarize_changes(counts: Mapping[str, int]) -> str:

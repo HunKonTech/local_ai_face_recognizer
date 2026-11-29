@@ -64,6 +64,11 @@ class TreeViewState:
     # Friend links from family codes: "off" | "all" | "selected" (anchors).
     friend_mode: str = "off"
     friend_anchors: set[int] = field(default_factory=set)
+    # Genogram display options (add-genogram-style).
+    style: str = "boxes"
+    index_person_id: Optional[int] = None
+    show_gender_identity: bool = False
+    show_pets: bool = False
 
     # -- per-person field resolution ----------------------------------
 
@@ -113,6 +118,10 @@ class TreeViewState:
             "options": dict(self.options),
             "friendMode": self.friend_mode,
             "friendAnchors": sorted(self.friend_anchors),
+            "style": self.style,
+            "indexPersonId": self.index_person_id,
+            "showGenderIdentity": self.show_gender_identity,
+            "showPets": self.show_pets,
         }
 
     @classmethod
@@ -134,6 +143,12 @@ class TreeViewState:
             options=dict(data.get("options") or {}),
             friend_mode=_friend_mode(data.get("friendMode")),
             friend_anchors={int(x) for x in data.get("friendAnchors", [])},
+            style=_style(data.get("style")),
+            index_person_id=(
+                int(data["indexPersonId"]) if data.get("indexPersonId") is not None else None
+            ),
+            show_gender_identity=bool(data.get("showGenderIdentity", False)),
+            show_pets=bool(data.get("showPets", False)),
         )
 
     def referenced_ids(self) -> set[int]:
@@ -143,6 +158,8 @@ class TreeViewState:
         )
         if self.root.person_id is not None:
             ids.add(self.root.person_id)
+        if self.index_person_id is not None:
+            ids.add(self.index_person_id)
         return ids
 
     def remap(self, mapping: dict[int, Optional[int]]) -> "TreeViewState":
@@ -176,6 +193,12 @@ class TreeViewState:
             options=dict(self.options),
             friend_mode=self.friend_mode,
             friend_anchors={x for x in (m(p) for p in self.friend_anchors) if x is not None},
+            style=self.style,
+            index_person_id=(
+                m(self.index_person_id) if self.index_person_id is not None else None
+            ),
+            show_gender_identity=self.show_gender_identity,
+            show_pets=self.show_pets,
         )
 
     def drop_unknown(self, existing: set[int]) -> "TreeViewState":
@@ -302,6 +325,22 @@ def _friend_mode(value) -> str:  # noqa: ANN001
     return value if value in FRIEND_MODES else "off"
 
 
+def _style(value) -> str:  # noqa: ANN001
+    return value if value in ("boxes", "genogram") else "boxes"
+
+
+def render_options_for(state: TreeViewState):
+    """The view's display options as a ``TreeRenderOptions`` (for the widget)."""
+    from app.ui.widgets.family_tree.render_options import TreeRenderOptions
+
+    return TreeRenderOptions(
+        style=state.style,
+        index_person_id=state.index_person_id,
+        show_gender_identity=state.show_gender_identity,
+        show_pets=state.show_pets,
+    )
+
+
 def visible_friends(
     graph, mode: str, anchors_filter: Iterable[int], visible: set[int], hidden: Iterable[int] = ()
 ) -> dict[int, list[int]]:
@@ -368,6 +407,17 @@ def filter_graph(graph, keep: set[int]):
         marriages=dict(graph.marriages),
         friends=dict(getattr(graph, "friends", {}) or {}),
         friend_nodes=dict(getattr(graph, "friend_nodes", {}) or {}),
+        couple_status=dict(getattr(graph, "couple_status", {}) or {}),
+        parent_kind=dict(getattr(graph, "parent_kind", {}) or {}),
+        spouse_order={
+            pid: tuple(s for s in order if s in keep)
+            for pid, order in (getattr(graph, "spouse_order", {}) or {}).items()
+            if pid in keep
+        },
+        pets={
+            owner: pets for owner, pets in (getattr(graph, "pets", {}) or {}).items()
+            if owner in keep
+        },
     )
     for pid in keep:
         node = graph.node(pid)

@@ -7,11 +7,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from sqlalchemy import or_, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Face, Image, Person, Place, Relationship
+from app.db.models import (
+    COUPLE_STATUSES,
+    PARENT_KINDS,
+    Face,
+    Image,
+    Person,
+    Place,
+    Relationship,
+)
 from app.services.family_code_interpreter import (
     code_is_relational_marker,
     parse_extended_code,
@@ -77,6 +85,11 @@ class FamilyImageSearchCriteria:
     # Free-text terms from the universal search bar that match any field
     # (person name, image path, photo date, place name).
     any_terms: tuple[str, ...] = ()
+
+
+def effective_deceased(is_deceased: Optional[bool], death_date: Optional[str]) -> bool:
+    """A person is deceased when flagged OR a death date is filled in."""
+    return bool(is_deceased) or bool((death_date or "").strip())
 
 
 def normalize_family_code(value: Optional[str]) -> Optional[str]:
@@ -654,6 +667,112 @@ class FamilyService:
             .first()
         )
         return (rel[0], rel[1], rel[2]) if rel is not None else (None, None, None)
+
+    # -- Genogram relationship attributes (add-genogram-style) ----------
+
+    def _spouse_rel(self, person_id_a: int, person_id_b: int) -> Optional[Relationship]:
+        a_id, b_id = sorted((person_id_a, person_id_b))
+        return (
+            self._session.query(Relationship)
+            .filter(
+                Relationship.relationship_type == REL_SPOUSE,
+                Relationship.person_a_id == a_id,
+                Relationship.person_b_id == b_id,
+            )
+            .first()
+        )
+
+    def _parent_rel(self, parent_id: int, child_id: int) -> Optional[Relationship]:
+        return (
+            self._session.query(Relationship)
+            .filter(
+                Relationship.relationship_type == REL_PARENT_CHILD,
+                Relationship.person_a_id == parent_id,
+                Relationship.person_b_id == child_id,
+            )
+            .first()
+        )
+
+    def set_couple_status(
+        self, person_id_a: int, person_id_b: int, status: Optional[str]
+    ) -> Optional[Relationship]:
+        """Set a spouse relationship's status; ``None`` / unknown codes clear it."""
+        rel = self._spouse_rel(person_id_a, person_id_b)
+        if rel is None:
+            return None
+        rel.couple_status = status if status in COUPLE_STATUSES else None
+        self._session.flush()
+        return rel
+
+    def set_parent_kind(
+        self, parent_id: int, child_id: int, kind: Optional[str]
+    ) -> Optional[Relationship]:
+        """Set a parent-child relationship's kind; ``None`` / unknown clears it."""
+        rel = self._parent_rel(parent_id, child_id)
+        if rel is None:
+            return None
+        rel.parent_kind = kind if kind in PARENT_KINDS else None
+        self._session.flush()
+        return rel
+
+    def set_marriage_order(
+        self, person_id: int, spouse_id: int, order: Optional[int]
+    ) -> Optional[Relationship]:
+        """Store *person_id*'s manual marriage order on the spouse relationship.
+
+        The value goes to ``order_a`` or ``order_b`` depending on which side
+        *person_id* is stored on; ``None`` / non-positive clears it.
+        """
+        rel = self._spouse_rel(person_id, spouse_id)
+        if rel is None:
+            return None
+        value = int(order) if order and int(order) > 0 else None
+        if rel.person_a_id == person_id:
+            rel.order_a = value
+        else:
+            rel.order_b = value
+        self._session.flush()
+        return rel
+
+    def spouse_links(self, person_id: int) -> list:
+        """The person's spouse relationships as ``marriage_order.SpouseLink``."""
+        from app.services.marriage_order import SpouseLink
+
+        rows = (
+            self._session.query(Relationship, Person.family_code)
+            .join(
+                Person,
+                Person.id == case(
+                    (Relationship.person_a_id == person_id, Relationship.person_b_id),
+                    else_=Relationship.person_a_id,
+                ),
+            )
+            .filter(
+                Relationship.relationship_type == REL_SPOUSE,
+                or_(Relationship.person_a_id == person_id, Relationship.person_b_id == person_id),
+            )
+            .all()
+        )
+        out = []
+        for rel, code in rows:
+            mine_a = rel.person_a_id == person_id
+            out.append(
+                SpouseLink(
+                    spouse_id=rel.person_b_id if mine_a else rel.person_a_id,
+                    start_date=rel.start_date,
+                    manual_order=rel.order_a if mine_a else rel.order_b,
+                    spouse_codes=code,
+                )
+            )
+        return out
+
+    def marriage_order_info(self, person_id: int) -> dict:
+        """``spouse_id -> marriage_order.OrderInfo`` for *person_id*."""
+        from app.services.marriage_order import resolve_order_info
+
+        person = self._session.get(Person, person_id)
+        codes = person.family_code if person is not None else None
+        return resolve_order_info(codes, self.spouse_links(person_id))
 
     def add_parent_child(self, parent_id: int, child_id: int) -> Relationship:
         if parent_id == child_id:

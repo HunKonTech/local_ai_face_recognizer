@@ -802,6 +802,10 @@ class ObjectService:
 
         self._merge_matching_history(ids, target.id, keep_occ_ids)
 
+        from app.services.pet_service import PetService
+
+        PetService(self._session).merge_into(ids, target.id)
+
         if name is not None and name.strip():
             target.name = name.strip()
         if target.description is None and source_descriptions:

@@ -255,6 +255,7 @@ class CompositionMixin:
         if pid != self.root_id:
             menu.addAction(t("ts_hide_person"), lambda: self.hide_person(pid))
             menu.addAction(t("ts_set_root"), lambda: self.set_root(pid))
+        self.add_index_actions(menu, pid)
         if pid in self.state.floating:
             menu.addAction(t("ts_connect"), lambda: self.connect_floating(pid))
             menu.addAction(t("ts_remove_floating"), lambda: self.remove_floating(pid))

@@ -617,6 +617,8 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "ext_kind_field_many":        {"en": "{n} custom fields", "hu": "{n} saját mező"},
     "ext_kind_view_one":          {"en": "{n} saved tree view", "hu": "{n} mentett fanézet"},
     "ext_kind_view_many":         {"en": "{n} saved tree views", "hu": "{n} mentett fanézet"},
+    "ext_kind_pet_one":           {"en": "{n} pet", "hu": "{n} háziállat"},
+    "ext_kind_pet_many":          {"en": "{n} pets", "hu": "{n} háziállat"},
     "ext_kind_other_one":         {"en": "{n} item", "hu": "{n} elem"},
     "ext_kind_other_many":        {"en": "{n} items", "hu": "{n} elem"},
     "ext_refresh_btn":   {"en": "Refresh", "hu": "Frissítés"},

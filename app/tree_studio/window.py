@@ -2,7 +2,8 @@
 
 ``TreeStudioWindow(…Mixins, QMainWindow)``; mixins share state via ``self``:
 ``views`` (save / load / JSON), ``persons_dock`` (search list, drag source),
-``composition`` (collapse, hide, fields, context menu), ``dnd`` (drops,
+``composition`` (collapse, hide, fields, context menu), ``genogram`` (style,
+index person, gender identity / pets options), ``dnd`` (drops,
 relationships), ``export`` (images), ``external`` (change notice).
 """
 
@@ -14,6 +15,7 @@ from typing import Optional
 from PySide6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget
 
 from app.db.database import session_scope
+from app.services.family_service import effective_deceased
 from app.services.family_tree_service import FamilyTreeNode, FamilyTreeService
 from app.services.tree_view_service import (
     TreeViewState,
@@ -27,6 +29,7 @@ from app.tree_studio.composition import CompositionMixin
 from app.tree_studio.dnd import DropMixin
 from app.tree_studio.export import ExportMixin
 from app.tree_studio.external import StudioExternalChangesMixin
+from app.tree_studio.genogram import GenogramOptionsMixin
 from app.tree_studio.persons_dock import PersonsDockMixin
 from app.tree_studio.views import ViewsMixin
 from app.ui.i18n import t
@@ -39,6 +42,7 @@ class TreeStudioWindow(
     ViewsMixin,
     PersonsDockMixin,
     CompositionMixin,
+    GenogramOptionsMixin,
     DropMixin,
     ExportMixin,
     StudioExternalChangesMixin,
@@ -98,6 +102,8 @@ class TreeStudioWindow(
         self._build_views_menu(self._view_menu)
         self._compose_menu = mb.addMenu("")
         self._build_compose_menu(self._compose_menu)
+        self._compose_menu.addSeparator()
+        self._build_genogram_menu(self._compose_menu)
         self._lang_menu = mb.addMenu("")
         self._lang_en = self._lang_menu.addAction("English", lambda: self._set_language("en"))
         self._lang_hu = self._lang_menu.addAction("Magyar", lambda: self._set_language("hu"))
@@ -115,6 +121,7 @@ class TreeStudioWindow(
         self._lang_menu.setTitle(t("ts_menu_language"))
         self._retranslate_views()
         self._retranslate_compose()
+        self._retranslate_genogram()
         self._retranslate_persons_dock()
         self._retranslate_external()
         self._empty_hint.setText(t("ts_no_root"))
@@ -157,6 +164,8 @@ class TreeStudioWindow(
                     shown, graph, self.state.friend_mode,
                     self.state.friend_anchors, self.state.hidden,
                 )
+                if self.state.show_pets:
+                    svc.attach_pets(shown)
                 field_svc = PersonFieldService(session)
                 self._catalog = field_svc.catalog()
                 self._values = field_svc.values_for(shown.nodes)
@@ -174,7 +183,11 @@ class TreeStudioWindow(
             collapsible, shown_collapsed, up, up & self.state.collapsed_up
         )
         selected = self._selected if self._selected in self.visible else None
-        self.tree.set_graph(shown, focus_id=self.root_id, selected_id=selected)
+        self.tree.set_graph(
+            shown, focus_id=self.root_id, selected_id=selected,
+            options=self.render_options(),
+        )
+        self._sync_genogram_actions()
         if keep_scroll:
             hbar.setValue(scroll[0])
             vbar.setValue(scroll[1])
@@ -205,6 +218,8 @@ class TreeStudioWindow(
                     birth_date=person.birth_date,
                     death_date=person.death_date,
                     thumbnail_path=person.thumbnail_path,
+                    is_deceased=effective_deceased(person.is_deceased, person.death_date),
+                    gender_identity=person.gender_identity,
                 )
             shown.nodes[pid] = node
 

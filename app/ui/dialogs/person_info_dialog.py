@@ -8,6 +8,7 @@ from typing import List, Optional
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QCompleter,
     QDialog,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.db.database import session_scope
-from app.db.models import Person
+from app.db.models import GENDER_IDENTITIES, Person
 from app.services.family_service import FamilyService
 from app.services.person_group_service import PersonGroupService
 from app.ui.i18n import t
@@ -169,6 +170,14 @@ class PersonInfoDialog(QDialog):
         self._gender.setCurrentIndex(idx if idx >= 0 else 0)
         form.addRow(t("gender"), self._gender)
 
+        self._gender_identity = QComboBox()
+        self._gender_identity.addItem(t("gender_identity_none"), None)
+        for code in GENDER_IDENTITIES:
+            self._gender_identity.addItem(t(f"gi_{code}"), code)
+        idx = self._gender_identity.findData(getattr(person, "gender_identity", None))
+        self._gender_identity.setCurrentIndex(idx if idx >= 0 else 0)
+        form.addRow(t("gender_identity"), self._gender_identity)
+
         self._family_validator = lambda svc, value: svc.ensure_unique_family_code(
             value, current_person_id=self._person_id
         )
@@ -240,6 +249,17 @@ class PersonInfoDialog(QDialog):
         self._death_date = QLineEdit(person.death_date or "")
         self._death_date.setPlaceholderText(t("example_death_date"))
         form.addRow(t("death_date"), self._death_date)
+
+        # Deceased flag: ticked + locked while a death date is filled in; the
+        # stored value comes back when the date is cleared.
+        self._stored_deceased = bool(getattr(person, "is_deceased", False))
+        self._deceased = QCheckBox(t("deceased"))
+        self._deceased.setToolTip(t("deceased_tip"))
+        self._deceased.setChecked(self._stored_deceased)
+        self._deceased.toggled.connect(self._on_deceased_toggled)
+        self._death_date.textChanged.connect(self._sync_deceased)
+        form.addRow("", self._deceased)
+        self._sync_deceased()
 
         self._death_place = QLineEdit(person.death_place or "")
         self._death_place.setPlaceholderText(t("example_death_place"))
@@ -579,6 +599,24 @@ class PersonInfoDialog(QDialog):
     def death_date(self) -> str:
         return self._death_date.text().strip()
 
+    def _on_deceased_toggled(self, checked: bool) -> None:
+        if self._deceased.isEnabled():
+            self._stored_deceased = bool(checked)
+
+    def _sync_deceased(self, *_args) -> None:
+        has_date = bool(self._death_date.text().strip())
+        self._deceased.setEnabled(not has_date)
+        self._deceased.blockSignals(True)
+        self._deceased.setChecked(True if has_date else self._stored_deceased)
+        self._deceased.blockSignals(False)
+
+    def is_deceased(self) -> bool:
+        """The stored flag (a death date implies deceased on its own)."""
+        return self._stored_deceased
+
+    def gender_identity(self) -> Optional[str]:
+        return self._gender_identity.currentData()
+
     def death_place(self) -> str:
         return self._death_place.text().strip()
 
@@ -618,6 +656,8 @@ def save_person_dialog(person_id: int, dlg: PersonInfoDialog, session) -> None:
         death_place=dlg.death_place(),
         death_date=dlg.death_date(),
         notes=dlg.notes(),
+        is_deceased=dlg.is_deceased(),
+        gender_identity=dlg.gender_identity(),
     )
 
 

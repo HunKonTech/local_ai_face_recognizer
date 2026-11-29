@@ -532,27 +532,72 @@ class FamilyTreeEditorDialog(QDialog):
         self.relationships_changed.emit()
 
     def _on_edit_marriage(self, item: QListWidgetItem) -> None:
-        """Double-clicking a spouse row edits that marriage's start/end/place."""
+        """Double-click: spouse row -> couple details; parent/child row -> kind."""
         data = item.data(_ROLE_DATA)
         if not data:
             return
         role, other_id = data
+        if role in (REL_PARENT_CHILD_PARENT, REL_PARENT_CHILD_CHILD):
+            self._edit_parent_kind(role, other_id)
+            return
         if role != REL_SPOUSE_ROW:
             return
+        from app.ui.dialogs.relationship_details_dialogs import CoupleDetailsDialog
+
         with session_scope() as session:
             fam = FamilyService(session)
             spouse = session.get(Person, other_id)
             spouse_name = spouse.name if spouse is not None else str(other_id)
             start, end, place = fam.marriage_period(self._person_id, other_id)
+            rel = fam._spouse_rel(self._person_id, other_id)
+            status = rel.couple_status if rel is not None else None
+            mine = fam.marriage_order_info(self._person_id).get(other_id)
+            theirs = fam.marriage_order_info(other_id).get(self._person_id)
 
-        dialog = MarriagePeriodDialog(spouse_name, start, end, place, parent=self)
+        def _pair(info):
+            if info is None:
+                return (None, None)
+            return (info.order if info.is_manual else None, info.derived)
+
+        dialog = CoupleDetailsDialog(
+            self._person_name, spouse_name, start, end, place, status,
+            _pair(mine), _pair(theirs), parent=self,
+        )
         if dialog.exec() != QDialog.Accepted:
             return
         with session_scope() as session:
-            FamilyService(session).set_marriage_period(
+            fam = FamilyService(session)
+            fam.set_marriage_period(
                 self._person_id, other_id,
                 dialog.start_date(), dialog.end_date(), dialog.marriage_place(),
             )
+            fam.set_couple_status(self._person_id, other_id, dialog.couple_status())
+            fam.set_marriage_order(self._person_id, other_id, dialog.subject_order())
+            fam.set_marriage_order(other_id, self._person_id, dialog.spouse_order())
+        self._reload()
+        self.relationships_changed.emit()
+
+    def _edit_parent_kind(self, role: str, other_id: int) -> None:
+        from app.ui.dialogs.relationship_details_dialogs import ParentKindDialog
+
+        if role == REL_PARENT_CHILD_PARENT:
+            parent_id, child_id = other_id, self._person_id
+        else:
+            parent_id, child_id = self._person_id, other_id
+        with session_scope() as session:
+            fam = FamilyService(session)
+            rel = fam._parent_rel(parent_id, child_id)
+            if rel is None:
+                return
+            kind = rel.parent_kind
+            p = session.get(Person, parent_id)
+            c = session.get(Person, child_id)
+            title = f"{p.name if p else parent_id} → {c.name if c else child_id}"
+        dialog = ParentKindDialog(title, kind, parent=self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        with session_scope() as session:
+            FamilyService(session).set_parent_kind(parent_id, child_id, dialog.kind())
         self._reload()
         self.relationships_changed.emit()
 

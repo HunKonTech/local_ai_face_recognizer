@@ -325,6 +325,14 @@ class Person(Base):
     death_place: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     death_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
+    # Deceased without a known death date. A person counts as deceased when
+    # this is set OR death_date is filled in (see FamilyService.is_deceased).
+    is_deceased: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # Optional gender identity (one of GENDER_IDENTITIES); NULL = follows the
+    # binary ``gender``. Only drawn on genogram symbols when a view enables it.
+    gender_identity: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+
     # Notes / comments entered by the user
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
@@ -441,6 +449,29 @@ class PersonGroupMembership(Base):
 # ---------------------------------------------------------------------------
 
 PERSON_FIELD_TYPES = ("text", "long_text", "date")
+
+
+# ---------------------------------------------------------------------------
+# Genogram attribute vocabularies (add-genogram-style)
+# ---------------------------------------------------------------------------
+
+GENDER_IDENTITIES = ("trans_male", "trans_female", "nonbinary", "intersex", "other")
+
+# Spouse relationship status; NULL means married.
+COUPLE_STATUSES = (
+    "dating", "cohabiting", "engaged", "married", "partnership", "unknown",
+    "separated_physical", "separated_legal", "divorced", "remarried",
+    "annulled", "widowed",
+    "affair", "affair_separated", "affair_ended", "affair_married",
+    "one_night", "rape",
+)
+
+# Parent-child kind; NULL means biological.
+PARENT_KINDS = (
+    "biological", "adopted", "foster", "step", "surrogate", "sperm_donor", "egg_donor",
+)
+
+PET_SEXES = ("male", "female", "unknown")
 
 
 class PersonFieldDefinition(Base):
@@ -585,6 +616,15 @@ class Relationship(Base):
     start_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     end_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     marriage_place: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+
+    # Spouse: one of COUPLE_STATUSES (NULL = married). ParentChild: one of
+    # PARENT_KINDS (NULL = biological). Each is unused for the other type.
+    couple_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    parent_kind: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # Spouse: manual marriage order for person_a / person_b (1 = first
+    # marriage of that partner). NULL = derived (services/marriage_order.py).
+    order_a: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    order_b: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -1529,9 +1569,53 @@ class TaggedObject(Base):
         back_populates="tagged_object",
         cascade="all, delete-orphan",
     )
+    # Set when the object is a pet (add-genogram-style); None otherwise.
+    pet: Mapped[Optional["Pet"]] = relationship(
+        "Pet",
+        back_populates="tagged_object",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     def __repr__(self) -> str:
         return f"<TaggedObject id={self.id} name={self.name!r}>"
+
+
+class Pet(Base):
+    """Pet data for a :class:`TaggedObject` (one-to-one, keyed by the object).
+
+    An object is a pet exactly when it has a row here. Owners are the persons
+    linked to the object with role ``owner`` or ``family``
+    (:class:`ObjectPersonLink`); no separate owner list is kept.
+    """
+
+    __tablename__ = "pets"
+
+    object_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("tagged_objects.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    species: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # One of PET_SEXES, or NULL.
+    sex: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    # Flexible date strings like Person.birth_date.
+    birth_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    death_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    tagged_object: Mapped["TaggedObject"] = relationship("TaggedObject", back_populates="pet")
+
+    @property
+    def is_deceased(self) -> bool:
+        return bool((self.death_date or "").strip())
+
+    def __repr__(self) -> str:
+        return f"<Pet object={self.object_id} species={self.species!r}>"
 
 
 class ObjectOccurrence(Base):

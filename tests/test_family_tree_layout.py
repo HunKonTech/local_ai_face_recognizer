@@ -196,3 +196,15 @@ def test_siblings_ordered_oldest_left_even_when_married():
     pos = compute_layout(f.nodes.values(), box_w=BOX_W, gap=GAP)
     order = sorted(births, key=lambda p: pos[p][0])
     assert order == sorted(births, key=births.get)
+
+
+def test_first_spouse_left_of_second():
+    # P (1) married S2 (3) first and S1 (2) second: S2 must be left of S1.
+    fam = Family()
+    fam.add(1, 0, spouses=(2, 3))
+    fam.add(2, 0, spouses=(1,))
+    fam.add(3, 0, spouses=(1,))
+    pos = compute_layout(fam.nodes.values(), box_w=BOX_W, gap=GAP, spouse_order={1: (3, 2)})
+    assert pos[3][0] < pos[1][0] < pos[2][0]
+    pos = compute_layout(fam.nodes.values(), box_w=BOX_W, gap=GAP, spouse_order={1: (2, 3)})
+    assert pos[2][0] < pos[1][0] < pos[3][0]

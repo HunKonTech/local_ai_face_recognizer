@@ -392,9 +392,12 @@ def test_panel_context_menu_focuses_person(db, qtbot, monkeypatch, start_focus):
         def __init__(self, *_a):
             self.acts = []
 
-        def addAction(self, text):
+        def addAction(self, text, *_slot):
             self.acts.append(_FakeAction(text))
             return self.acts[-1]
+
+        def addSeparator(self):
+            return None
 
         def exec(self, *_a):
             act = next(a for a in self.acts if a.text == t("ft_ctx_focus"))
@@ -449,3 +452,28 @@ def test_panel_quick_add_child(db, qtbot, monkeypatch):
     with session_scope() as session:
         kid = session.query(Person).filter(Person.name == "Kiddo").one()
         assert kid.family_code == "C81"
+
+
+def test_genogram_options_persist_in_face_local(db, qtbot, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    import app.app_settings as app_settings
+
+    ini = str(tmp_path / "g.ini")
+    monkeypatch.setattr(app_settings, "app_qsettings", lambda: QSettings(ini, QSettings.IniFormat))
+    with session_scope() as s:
+        ids = _seed(s)
+    panel = FamilyTreePanel()
+    qtbot.addWidget(panel)
+    assert panel._tree.render_options().style == "boxes"
+    panel._style_combo.setCurrentIndex(panel._style_combo.findData("genogram"))
+    panel._pets_check.setChecked(True)
+    panel._set_index_person(ids["P1"])
+    assert panel._tree.render_options().is_genogram
+    again = FamilyTreePanel()
+    qtbot.addWidget(again)
+    opts = again._tree.render_options()
+    assert opts.is_genogram and opts.show_pets and opts.index_person_id == ids["P1"]
+    assert not opts.show_gender_identity
+    again._set_index_person(None)
+    assert FamilyTreePanel()._render_opts.index_person_id is None
