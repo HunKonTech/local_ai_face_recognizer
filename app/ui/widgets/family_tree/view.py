@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QGraphicsItemGroup,
@@ -27,9 +27,10 @@ from PySide6.QtWidgets import (
     QGraphicsView,
 )
 
-from app.services.family_tree_layout import compute_layout, place_satellites
+from app.services.family_tree_layout import compute_layout, place_floating
 from app.services.family_tree_service import FamilyTreeGraph
 from app.ui.widgets.family_tree.connectors import _ConnectorsMixin
+from app.ui.widgets.family_tree.family_context import _FamilyContextMixin
 from app.ui.widgets.family_tree.geometry import _marriage_label, lineage_sets
 from app.ui.widgets.family_tree.interaction import _InteractionMixin
 from app.ui.widgets.family_tree.node_box import _NodeBoxMixin
@@ -41,7 +42,8 @@ from app.ui.widgets.family_tree.style import _BAND_A, _BAND_B, _GEN_NUMBER, _LIN
 
 
 class FamilyTreeView(
-    _ConnectorsMixin, _NodeBoxMixin, _NodeSymbolMixin, _PetsMixin, _PhotosMixin,
+    _ConnectorsMixin, _NodeBoxMixin, _FamilyContextMixin, _NodeSymbolMixin, _PetsMixin,
+    _PhotosMixin,
     _InteractionMixin, QGraphicsView,
 ):
     """Scrollable, zoomable graphical family tree."""
@@ -57,6 +59,8 @@ class FamilyTreeView(
     # A person was dropped (MIME PERSON_MIME): (person id, target pid | None,
     # scene position).
     person_dropped = Signal(int, object, QPointF)
+    # Drag from one person to another (source, target, global position).
+    link_requested = Signal(int, int, QPoint)
 
     BOX_W = 168
     BOX_H = 86
@@ -115,8 +119,26 @@ class FamilyTreeView(
         # Genogram / display options (add-genogram-style).
         self._options = TreeRenderOptions()
         self._index_id: Optional[int] = None
+        self._link_src: Optional[int] = None
+        self._link_origin = None
+        self._link_target: Optional[int] = None
+        self._rubber = None
         self._index_item = None
         self._decor_items: list = []      # line-style marks (slashes, X, tags)
+        self._emotional_items: list = []  # emotional overlay lines
+        # What the last set_graph drew (for the legend).
+        self._legend_overlay = None
+        self._twin_groups: list = []
+        self._twin_bus_y: dict = {}
+        self._twin_items: list = []
+        self._event_items: list = []
+        self._event_info: dict = {}
+        self._household_items: list = []
+        self._drawn_backgrounds: set[int] = set()
+        self._half_size: set[int] = set()
+        self._drawn_emotional: set[str] = set()
+        self._drawn_kinds: set[str] = set()
+        self._drawn_health: set[str] = set()
         self._marker_items: list = []     # deceased crosses in boxes style
         self._pet_items: list = []
         self._hosts: dict[int, list] = {}  # pet host owner -> pets
@@ -139,6 +161,27 @@ class FamilyTreeView(
     # Public API
     # ------------------------------------------------------------------
 
+    # --- on-screen legend (add-genogram-health-markings) ----------------
+
+    def _update_legend_overlay(self) -> None:
+        if not self._options.show_legend:
+            if self._legend_overlay is not None:
+                self._legend_overlay.hide()
+            return
+        from app.ui.widgets.family_tree.legend import collect_legend
+        from app.ui.widgets.family_tree.legend_overlay import LegendOverlay
+
+        if self._legend_overlay is None:
+            self._legend_overlay = LegendOverlay(self.viewport())
+        self._legend_overlay.set_entries(collect_legend(self))
+        self._legend_overlay.show()
+        self._legend_overlay.reposition()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self._legend_overlay is not None and self._legend_overlay.isVisible():
+            self._legend_overlay.reposition()
+
     def set_render_options(self, options: Optional[TreeRenderOptions]) -> None:
         """Style / index person / gender identity / pets; applied on next set_graph."""
         self._options = options or TreeRenderOptions()
@@ -156,6 +199,9 @@ class FamilyTreeView(
     ) -> None:
         if options is not None:
             self._options = options
+        self._rubber = None
+        self._link_src = None
+        self._link_target = None
         self._scene.clear()
         self._node_items = {}
         self._rect_items = {}
@@ -168,6 +214,15 @@ class FamilyTreeView(
         self._badge_items = {}
         self._up_badge_items = {}
         self._friend_items = []
+        self._emotional_items = []
+        self._twin_groups = []
+        self._twin_bus_y = {}
+        self._twin_items = []
+        self._event_items = []
+        self._household_items = []
+        self._drawn_backgrounds = set()
+        self._drawn_kinds = set()
+        self._drawn_health = set()
         self._decor_items = []
         self._marker_items = []
         self._pet_items = []
@@ -176,6 +231,8 @@ class FamilyTreeView(
         self._index_item = None
         self._index_id = None
         self._apply_style_geometry()
+        self._source_graph = graph  # as given (exports redraw from it)
+        graph = self._with_event_nodes(graph)
         self._graph = graph
         self._focus_id = focus_id
         self._selected_id = selected_id
@@ -222,6 +279,7 @@ class FamilyTreeView(
         self._draw_connectors(graph, positions, focus_id)
         self._update_line_colors()
         self._draw_friend_lines(graph, positions)
+        self._draw_emotional_lines(graph, positions)
 
         # Boxes or genogram symbols.
         genogram = self._options.is_genogram
@@ -229,8 +287,13 @@ class FamilyTreeView(
             node = graph.node(pid)
             if node is None:
                 continue
+            if pid < 0:
+                self._add_event_mark(pid, x, y)
+                continue
             if genogram:
                 self._add_symbol(node, x, y)
+                if pid in self._half_size:
+                    self._apply_half_size(pid)
             else:
                 self._add_box(node, x, y)
                 if getattr(node, "is_deceased", False):
@@ -240,15 +303,21 @@ class FamilyTreeView(
         if self._index_id is not None:
             self._add_index_marker(self._index_id, positions)
         self._draw_pets(positions)
+        self._draw_households(positions)
 
         margin = 40
-        self._scene.setSceneRect(
+        rect = QRectF(
             band_left - margin,
             -self.V_GAP,
             band_width + 2 * margin,
             (self._row_y[-1] + self._row_h[-1] + self.V_GAP if self._row_y else 0)
             + margin,
         )
+        # Floating friends may sit outside the bands.
+        items_rect = self._scene.itemsBoundingRect().adjusted(-margin, -margin, margin, margin)
+        self._scene.setSceneRect(rect.united(items_rect))
+
+        self._update_legend_overlay()
 
         # Bring the focus/selected person into view, else start at the top.
         anchor = selected_id if selected_id in graph.nodes else focus_id
@@ -375,13 +444,8 @@ class FamilyTreeView(
         placed = compute_layout(
             family, box_w=col_w, gap=h_gap,
             spouse_order=getattr(graph, "spouse_order", None),
+            key_override=self._sibling_keys(graph),
         )
-        if satellites:
-            placed = place_satellites(
-                placed, satellites,
-                {pid: n.spouse_ids for pid, n in graph.nodes.items()},
-                box_w=col_w, gap=h_gap,
-            )
         genogram = self._options.is_genogram
         self._hosts = self._pet_hosts(graph, set(placed))
         # Per-generation row heights: every box in a band is as tall as the
@@ -391,7 +455,7 @@ class FamilyTreeView(
         row_h = [float(self.BOX_H)] * n_bands
         for pid, (_x, band) in placed.items():
             node = graph.node(pid)
-            if node is not None:
+            if node is not None and pid > 0:  # birth events never raise a row
                 need = self._symbol_stack_height(node) if genogram else self._content_height(node)
                 row_h[band] = max(row_h[band], need)
         body_h = list(row_h)
@@ -411,6 +475,8 @@ class FamilyTreeView(
         positions: dict[int, tuple[float, float]] = {
             pid: (x + self._col_pad, row_y[band]) for pid, (x, band) in placed.items()
         }
+        if satellites:
+            positions.update(self._place_friends(graph, satellites, positions, col_w))
         gens: dict[int, list] = defaultdict(list)
         for node in graph.nodes.values():
             gens[node.generation].append(node)
@@ -418,3 +484,45 @@ class FamilyTreeView(
             nodes.sort(key=lambda n: positions[n.person_id][0])
         total_w = max((x for x, _ in positions.values()), default=0) + self.BOX_W + self._col_pad
         return positions, total_w, gens
+
+    def _place_friends(self, graph, satellites, positions, col_w) -> dict:
+        """Friends off the family layout: free spots around their anchor (D11)."""
+        genogram = self._options.is_genogram
+
+        def anchor_of(pid):
+            seen = set()
+            while pid in satellites and pid not in seen:
+                seen.add(pid)
+                pid = satellites[pid]
+            return pid
+
+        def width_of(pid) -> float:
+            # Labels may be wider than the column (genogram): use their real width.
+            node = graph.node(pid)
+            return max(col_w, self._label_width(node)) if (genogram and node) else col_w
+
+        def rect(pid, x, y):
+            w = width_of(pid)
+            left = x + self.BOX_W / 2 - w / 2
+            return (left, y, w, self._stack_h.get(pid, self.BOX_H))
+
+        occupied = [rect(pid, x, y) for pid, (x, y) in positions.items()]
+        anchors = {pid: rect(pid, x, y) for pid, (x, y) in positions.items()}
+        items = []
+        widths = {}
+        for friend in satellites:
+            node = graph.node(friend)
+            if node is None:
+                continue
+            h = self._symbol_stack_height(node) if genogram else max(
+                float(self.BOX_H), self._content_height(node)
+            )
+            self._box_h[friend] = float(self.SYMBOL) if genogram else h
+            self._stack_h[friend] = h
+            widths[friend] = width_of(friend)
+            items.append((friend, anchor_of(friend), widths[friend], h))
+        placed = place_floating(items, anchors, occupied)
+        # place_floating returns the rectangle's left; the symbol sits centred.
+        return {
+            pid: (x + widths[pid] / 2 - self.BOX_W / 2, y) for pid, (x, y) in placed.items()
+        }

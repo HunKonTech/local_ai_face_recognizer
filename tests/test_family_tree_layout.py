@@ -208,3 +208,21 @@ def test_first_spouse_left_of_second():
     assert pos[3][0] < pos[1][0] < pos[2][0]
     pos = compute_layout(fam.nodes.values(), box_w=BOX_W, gap=GAP, spouse_order={1: (2, 3)})
     assert pos[2][0] < pos[1][0] < pos[3][0]
+
+
+def test_place_floating_free_spots_without_overlap():
+    from app.services.family_tree_layout import _overlaps, place_floating
+
+    # Anchor A between its spouse (left) and sibling (right), rows above/below.
+    a = (200.0, 100.0, 100.0, 80.0)
+    occupied = [a, (80.0, 100.0, 100.0, 80.0), (320.0, 100.0, 100.0, 80.0),
+                (200.0, -20.0, 100.0, 80.0)]
+    items = [(91, 1, 100.0, 80.0), (92, 1, 100.0, 80.0), (93, 1, 100.0, 80.0)]
+    out = place_floating(items, {1: a}, occupied)
+    assert set(out) == {91, 92, 93}
+    rects = [(x, y, 100.0, 80.0) for x, y in out.values()]
+    for i, r in enumerate(rects):
+        assert not _overlaps(r, occupied + rects[:i] + rects[i + 1:], 0.0)
+    # Nearest first: within two box sizes of the anchor.
+    for x, y in out.values():
+        assert abs(x - a[0]) <= 2 * 100 + 20 and abs(y - a[1]) <= 2 * 80 + 20

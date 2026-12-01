@@ -93,6 +93,7 @@ def compute_layout(
     gap: float,
     group_gap: Optional[float] = None,
     spouse_order: Optional[dict[int, Sequence[int]]] = None,
+    key_override: Optional[dict[int, tuple]] = None,
 ) -> dict[int, tuple[float, int]]:
     """Return ``{person_id: (left_x, band_index)}`` for every node.
 
@@ -125,6 +126,10 @@ def compute_layout(
         pid: ((n.birth_date or "~"), (n.name or "").lower(), pid)
         for pid, n in by_id.items()
     }
+    # Sibling order overrides (twins kept adjacent); same tuple shape.
+    for pid, k in (key_override or {}).items():
+        if pid in key:
+            key[pid] = k
 
     positions: dict[int, tuple[float, int]] = {}
     offset = 0.0
@@ -362,3 +367,69 @@ def _layout_component(
             sweep_down(b)
 
     return {pid: cx - box_w / 2 for pid, cx in x.items()}
+
+
+# ----------------------------------------------------------------------
+# Free placement of friends (add-genogram-emotional-lines, D11)
+# ----------------------------------------------------------------------
+
+Rect = tuple[float, float, float, float]  # x, y, w, h
+
+
+def _overlaps(r: Rect, others: list[Rect], margin: float) -> bool:
+    x, y, w, h = r
+    for ox, oy, ow, oh in others:
+        if x < ox + ow + margin and ox < x + w + margin and y < oy + oh + margin and oy < y + h + margin:
+            return True
+    return False
+
+
+def place_floating(
+    items: list[tuple[int, int, float, float]],
+    anchor_rects: dict[int, Rect],
+    occupied: list[Rect],
+    *,
+    margin: float = 6.0,
+    max_rings: int = 12,
+) -> dict[int, tuple[float, float]]:
+    """Place floating boxes (friends) near their anchors without overlap.
+
+    *items* are ``(item_id, anchor_id, width, height)`` in placement order;
+    *anchor_rects* the anchors' rectangles; *occupied* every rectangle already
+    on the chart. Each item takes the first free candidate on rings around its
+    anchor (right, left, above, below, then diagonals, growing by half the
+    item's size per ring). Nothing already placed moves. Returns
+    ``{item_id: (x, y)}`` (top-left); items whose anchor is unknown are skipped.
+    """
+    taken = list(occupied)
+    out: dict[int, tuple[float, float]] = {}
+    for item, anchor, w, h in items:
+        if anchor not in anchor_rects:
+            continue
+        ax, ay, aw, ah = anchor_rects[anchor]
+        cx = ax + aw / 2 - w / 2
+        chosen = None
+        for ring in range(max_rings):
+            dx, dy = ring * w / 2, ring * h / 2
+            right = ax + aw + margin + dx
+            left = ax - w - margin - dx
+            above = ay - h - margin - dy
+            below = ay + ah + margin + dy
+            for x, y in (
+                (right, ay), (left, ay), (cx, above), (cx, below),
+                (right, above), (left, above), (right, below), (left, below),
+            ):
+                if not _overlaps((x, y, w, h), taken, margin):
+                    chosen = (x, y)
+                    break
+            if chosen:
+                break
+        if chosen is None:  # fallback: below everything in the anchor's column
+            bottom = max(
+                (oy + oh for ox, oy, ow, oh in taken if ox < ax + aw and ax < ox + ow),
+                default=ay + ah,
+            )
+            chosen = (ax, bottom + 2 * margin)
+        out[item] = chosen
+        taken.append((chosen[0], chosen[1], w, h))
+    return out

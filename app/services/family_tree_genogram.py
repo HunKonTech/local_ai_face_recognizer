@@ -103,3 +103,111 @@ def attach_pets(session: Session, graph) -> None:
         for owner in visible:
             pets.setdefault(owner, []).append(node)
     graph.pets = {owner: tuple(v) for owner, v in pets.items()}
+
+
+# ---------------------------------------------------------------------------
+# Emotional layer + acquaintances (add-genogram-emotional-lines)
+# ---------------------------------------------------------------------------
+
+
+def merge_acquaintances(session: Session, graph, friends: dict, included: set[int]) -> None:
+    """Add explicit acquaintance links to the code-derived *friends* map.
+
+    *friends* (anchor -> set of friends) is updated in place in both
+    directions, so an explicit link behaves like a family-code friend.
+    ``graph.acquaintances`` gets every pair's contexts; code-derived pairs get
+    an unspecified (``None``) context entry.
+    """
+    from app.services.acquaintance_service import AcquaintanceService
+
+    for anchor, fs in list(friends.items()):
+        for f in fs:
+            graph.acquaintances.setdefault(tuple(sorted((anchor, f))), []).append((None, None, None))
+    try:
+        svc = AcquaintanceService(session)
+        graph.context_names = {c.code: (c.name_en, c.name_hu) for c in svc.contexts()}
+        links = svc.touching(set(included))
+    except Exception:  # noqa: BLE001 - decoration only
+        log.exception("Could not load acquaintance links")
+        return
+    for link in links:
+        a, b = link.person_a_id, link.person_b_id
+        friends.setdefault(a, set()).add(b)
+        friends.setdefault(b, set()).add(a)
+        entry = (link.context_code, link.start_date, link.end_date)
+        ctx = graph.acquaintances.setdefault((a, b), [])
+        if entry not in ctx:
+            ctx.append(entry)
+
+
+def attach_emotional(session: Session, graph, person_ids: set[int]) -> None:
+    """``graph.emotional``: links among *person_ids* (one query)."""
+    from app.services.emotional_link_service import EmotionalLinkService
+
+    try:
+        graph.emotional = EmotionalLinkService(session).among(set(person_ids))
+    except Exception:  # noqa: BLE001 - decoration only
+        log.exception("Could not load emotional links")
+        graph.emotional = []
+
+
+# ---------------------------------------------------------------------------
+# Health markings (add-genogram-health-markings)
+# ---------------------------------------------------------------------------
+
+
+def attach_health(session: Session, graph) -> None:
+    """``graph.conditions``: pid -> ((code, colour, area, status), ...).
+
+    Called only when the health layer is shown or exported, so health data is
+    not read for ordinary use.
+    """
+    from app.services.health_service import HealthService
+
+    ids = set(graph.nodes)
+    try:
+        found = HealthService(session).conditions_for(ids)
+    except Exception:  # noqa: BLE001 - decoration only
+        log.exception("Could not load health conditions")
+        found = {}
+    graph.conditions = {pid: tuple(v) for pid, v in found.items()}
+
+
+# ---------------------------------------------------------------------------
+# Family context (add-genogram-family-context)
+# ---------------------------------------------------------------------------
+
+
+def attach_twins(session: Session, graph) -> None:
+    """``graph.twins``: pid -> (set_id, kind) for persons in the graph (always loaded)."""
+    from app.services.family_context_service import TwinService
+
+    try:
+        graph.twins = TwinService(session).sets_among(set(graph.nodes))
+    except Exception:  # noqa: BLE001
+        log.exception("Could not load twins")
+        graph.twins = {}
+
+
+def attach_family_context(session: Session, graph, *, events: bool = False,
+                          backgrounds: bool = False, households: bool = False) -> None:
+    """Optional layers, each loaded only when shown or exported."""
+    from app.services.family_context_service import (
+        BackgroundService,
+        BirthEventService,
+        HouseholdService,
+    )
+
+    ids = set(graph.nodes)
+    try:
+        if events:
+            graph.events = [
+                e for e in BirthEventService(session).for_parents(ids)
+                if (e.mother_id in ids or e.father_id in ids)
+            ]
+        if backgrounds:
+            graph.backgrounds = BackgroundService(session).for_persons(ids)
+        if households:
+            graph.households = HouseholdService(session).touching(ids)
+    except Exception:  # noqa: BLE001 - decoration only
+        log.exception("Could not load family context layers")

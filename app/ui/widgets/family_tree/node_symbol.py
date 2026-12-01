@@ -119,6 +119,18 @@ class _NodeSymbolMixin:
                 out.append((_elide(text, 20), "line"))
         return out
 
+    def _label_width(self, node) -> float:
+        """Widest label line under the symbol, in scene units (as drawn)."""
+        from PySide6.QtGui import QFont, QFontMetricsF
+
+        widest = 0.0
+        for text, role in self._symbol_text_lines(node):
+            font = QFont()
+            font.setPointSize(9 if role == "name" else 8)
+            font.setBold(role == "name")
+            widest = max(widest, QFontMetricsF(font).horizontalAdvance(text))
+        return widest + 4
+
     def _symbol_stack_height(self, node) -> float:
         lines = self._symbol_text_lines(node)
         names = sum(1 for _, r in lines if r == "name")
@@ -133,11 +145,30 @@ class _NodeSymbolMixin:
         group = QGraphicsItemGroup()
         group.setData(_ROLE_PID, pid)
 
-        shape = QGraphicsPathItem(symbol_path(kind, s))
-        shape.setBrush(QBrush(QColor("#ffffff")))
+        # Layers bottom-up: white fill, (background patterns), health fill,
+        # outline + identity mark, deceased mark; the index ring is outside.
+        outline_path = symbol_path(kind, s)
+        fill = QGraphicsPathItem(outline_path)
+        fill.setBrush(QBrush(QColor("#ffffff")))
+        fill.setPen(QPen(Qt.NoPen))
+        group.addToGroup(fill)
+        for item in self._layer_items_under_health(node, kind, s):
+            group.addToGroup(item)
+        marks = self._health_marks(pid)
+        if marks:
+            from app.ui.widgets.family_tree.health_fill import health_items
+
+            for item in health_items(outline_path, s, marks, self._options.health_style):
+                group.addToGroup(item)
+            self._drawn_health.update(m[0] for m in marks)
+        shape = QGraphicsPathItem(outline_path)
+        shape.setBrush(QBrush(Qt.NoBrush))
         shape.setPen(self._pen_for(pid, SYMBOL_BORDER))
         group.addToGroup(shape)
         self._rect_items[pid] = shape
+        self._drawn_kinds.add(kind)
+        if getattr(node, "is_deceased", False):
+            self._drawn_kinds.add("deceased")
         self._node_borders[pid] = SYMBOL_BORDER
 
         mark_pen = QPen(SYMBOL_BORDER)
@@ -173,6 +204,43 @@ class _NodeSymbolMixin:
             self._add_badge(pid, x, bottom)
         if pid in self._up_collapsible:
             self._add_badge(pid, x, y, up=True)
+
+    def _apply_half_size(self, pid: int) -> None:
+        """Stillbirth linked to this person: symbol at half size with an X."""
+        from PySide6.QtWidgets import QGraphicsSimpleTextItem
+
+        group = self._node_items.get(pid)
+        if group is None:
+            return
+        s = self.SYMBOL
+        for child in group.childItems():
+            if isinstance(child, QGraphicsSimpleTextItem):
+                continue
+            child.setTransformOriginPoint(s / 2, s)
+            child.setScale(0.5)
+        node = self._graph.node(pid) if self._graph is not None else None
+        if node is not None and not getattr(node, "is_deceased", False):
+            path = QPainterPath()
+            path.moveTo(s / 4, s / 2)
+            path.lineTo(3 * s / 4, s)
+            path.moveTo(3 * s / 4, s / 2)
+            path.lineTo(s / 4, s)
+            cross = QGraphicsPathItem(path)
+            pen = QPen(SYMBOL_BORDER)
+            pen.setWidthF(1.4)
+            cross.setPen(pen)
+            group.addToGroup(cross)
+        self._drawn_kinds.add("event:stillbirth")
+
+    def _health_marks(self, pid: int) -> tuple:
+        """Conditions to draw for *pid* (only when the health layer is on)."""
+        if not self._options.show_health or self._graph is None:
+            return ()
+        return (getattr(self._graph, "conditions", None) or {}).get(pid, ())
+
+    def _layer_items_under_health(self, node, kind: str, s: float) -> list:
+        """Hook for layers below the health fill (cultural background, (8))."""
+        return []
 
     def _add_deceased_mark(self, group, node, s: float) -> None:
         pen = QPen(SYMBOL_BORDER)

@@ -311,3 +311,40 @@ def test_genogram_options_in_studio(win, monkeypatch):
     win.open_view(vid)
     assert win.state.style == "genogram" and win.state.index_person_id == ids["Son"]
     assert win._style_acts["genogram"].isChecked() and win._act_pets.isChecked()
+
+
+def test_emotional_options_saved_with_view(win, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    _seed()
+    win.new_view("#Kiss#")
+    win.set_emotional("filter", {"positive"})
+    win.set_at_year(1995)
+    assert win.tree.render_options().emotional_mode == "filter"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Emo", True))
+    assert win.save_view_as()
+    vid = win.view_id
+    win.set_emotional("off")
+    win._dirty = False
+    win.open_view(vid)
+    assert win.state.emotional_filter == {"positive"} and win.state.at_year == 1995
+    assert win._emotional_acts["filter"].isChecked()
+
+
+def test_health_options_in_studio(win):
+    _seed()
+    win.new_view("#Kiss#")
+    win._act_health.setChecked(True)
+    win._health_style_acts["quadrants"].trigger()
+    win._act_legend.setChecked(True)
+    opts = win.tree.render_options()
+    assert opts.show_health and opts.health_style == "quadrants" and opts.show_legend
+
+
+def test_family_context_flags_in_studio(win):
+    _seed()
+    win.new_view("#Kiss#")
+    win._context_acts["show_households"].setChecked(True)
+    win._context_acts["show_twins"].setChecked(False)
+    o = win.tree.render_options()
+    assert o.show_households and not o.show_twins and not o.show_birth_events

@@ -99,6 +99,11 @@ class _NodeBoxMixin:
             group.addToGroup(text)
             ty += 18 if is_name else 15
 
+        self._add_health_dots(group, pid, box_h)
+        self._add_background_swatches(group, pid)
+        self._drawn_kinds.add(node.gender if node.gender in ("male", "female") else "unknown")
+        if getattr(node, "is_deceased", False):
+            self._drawn_kinds.add("deceased")
         group.setPos(x, y)
         group.setZValue(1)
         self._scene.addItem(group)
@@ -107,6 +112,34 @@ class _NodeBoxMixin:
             self._add_badge(pid, x, y + box_h)
         if pid in self._up_collapsible:
             self._add_badge(pid, x, y, up=True)
+
+    HEALTH_DOT = 8
+    MAX_HEALTH_DOTS = 6
+
+    def _add_health_dots(self, group, pid: int, box_h: float) -> None:
+        """Boxes style: one coloured dot per condition, bottom-right (health layer on)."""
+        marks = self._health_marks(pid)
+        if not marks:
+            return
+        d = self.HEALTH_DOT
+        shown = marks[: self.MAX_HEALTH_DOTS]
+        x = self.BOX_W - 6 - len(shown) * (d + 3)
+        for code, color, _area, status in shown:
+            dot = QGraphicsEllipseItem(x, box_h - d - 6, d, d)
+            brush = QBrush(QColor(color), Qt.BDiagPattern) if status == "suspected" \
+                else QBrush(QColor(color))
+            dot.setBrush(brush)
+            dot.setPen(QPen(QColor(color), 1))
+            group.addToGroup(dot)
+            x += d + 3
+        if len(marks) > len(shown):
+            more = QGraphicsSimpleTextItem(f"+{len(marks) - len(shown)}")
+            font = more.font()
+            font.setPointSize(7)
+            more.setFont(font)
+            more.setPos(self.BOX_W - 18, box_h - d - 22)
+            group.addToGroup(more)
+        self._drawn_health.update(m[0] for m in marks)
 
     # Badge geometry (scene units), centred under the box's bottom edge.
     BADGE = 16

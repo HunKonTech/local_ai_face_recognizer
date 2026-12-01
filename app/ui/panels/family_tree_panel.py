@@ -157,6 +157,7 @@ class FamilyTreePanel(GenogramControlsMixin, QWidget):
         self._tree.person_selected.connect(self._on_node_selected)
         self._tree.person_activated.connect(self._on_node_activated)
         self._tree.person_context_menu.connect(self._on_node_context_menu)
+        self._tree.link_requested.connect(self._on_link_requested)
         splitter.addWidget(self._tree)
 
         # --- Detail panel ---
@@ -341,6 +342,7 @@ class FamilyTreePanel(GenogramControlsMixin, QWidget):
             whole_act = menu.addAction(t("ft_show_whole"))
         menu.addSeparator()
         self._add_index_actions(menu, int(person_id))
+        self._add_link_actions(menu, int(person_id))
         chosen = menu.exec(global_pos)
         if chosen is focus_act:
             self._focus_on(int(person_id))
@@ -404,9 +406,20 @@ class FamilyTreePanel(GenogramControlsMixin, QWidget):
             from app.services.tree_view_service import apply_friends
 
             apply_friends(graph, graph, "all")
-        if self._render_opts.show_pets:
+        if self._render_opts.show_pets or self._render_opts.show_health:
             with session_scope() as session:
-                FamilyTreeService(session).attach_pets(graph)
+                tree = FamilyTreeService(session)
+                if self._render_opts.show_pets:
+                    tree.attach_pets(graph)
+                if self._render_opts.show_health:
+                    tree.attach_health(graph)
+        o = self._render_opts
+        if o.show_birth_events or o.show_backgrounds or o.show_households:
+            with session_scope() as session:
+                FamilyTreeService(session).attach_family_context(
+                    graph, events=o.show_birth_events, backgrounds=o.show_backgrounds,
+                    households=o.show_households,
+                )
         self._graph = graph
         self._tree.set_graph(
             graph, focus_id=self._root_id, selected_id=selected, options=self._render_opts

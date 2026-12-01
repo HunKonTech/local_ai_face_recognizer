@@ -1,9 +1,9 @@
 # Genogram ütemterv (5)–(7)
 
-Állapot: **a feltárás kész, a döntések megszülettek (2026-11-29)**. Az (5)
-OpenSpec change-ként elkészült: `add-genogram-style`
-(`openspec/changes/add-genogram-style/`). A (6)–(8)-hoz még nincs change; ezeket
-`/opsx:propose` paranccsal lehet indítani. Javasolt sorrend: (5) → (6) → (7) → (8).
+Állapot: **a feltárás kész, a döntések megszülettek (2026-11-29)**. Mind az
+(5)–(8) lépés OpenSpec change-ként elkészült: `add-genogram-style`,
+`add-genogram-emotional-lines`, `add-genogram-health-markings`,
+`add-genogram-family-context` (`openspec/changes/`). Javasolt sorrend: (5) → (6) → (7) → (8).
 
 Előzmények: az (0)–(4) már OpenSpec change-ként létezik:
 `refactor-family-tree-view-package`, `add-dynamic-person-fields`,
@@ -289,6 +289,8 @@ genogram-szimbólumok, a meglévő adatokból.
 
 ## (6) Érzelmi vonalak + ismerős-kapcsolatok
 
+> OpenSpec change: `add-genogram-emotional-lines` (megvalósítva 2026-12-01).
+
 **Cél:** a genogram érzelmi rétege, és a „barát” fogalom szétválasztása két
 tengelyre.
 
@@ -331,6 +333,8 @@ tengelyre.
 
 ## (7) Egészségügyi jelölések
 
+> OpenSpec change: `add-genogram-health-markings` (megvalósítva 2026-12-01).
+
 **Cél:** a genogram egészségügyi rétege (kitöltés a szimbólumon).
 
 - **Kötött, bővíthető katalógus:** `health_conditions`, a 22 beépített
@@ -347,6 +351,8 @@ tengelyre.
   kihagyása”), és a JSON nézet-exportban sem szerepel alapból.
 
 ## (8) Születési események, ikrek, kulturális háttér, háztartás
+
+> OpenSpec change: `add-genogram-family-context` (megvalósítva 2026-12-01).
 
 **Cél:** a genogram fennmaradó jelölései, hogy a teljes jelmagyarázat
 használható legyen.

@@ -59,6 +59,17 @@ register_watched_table("person_field_definitions", "field")
 register_watched_table("person_field_values", "person", "person_id")
 register_watched_table("family_tree_views", "view")
 register_watched_table("pets", "pet", "object_id")
+register_watched_table("emotional_links", "relationship")
+register_watched_table("acquaintance_links", "relationship")
+register_watched_table("person_conditions", "person", "person_id")
+register_watched_table("health_conditions", "person", "rowid")
+register_watched_table("pregnancies", "relationship")
+register_watched_table("twin_sets", "relationship")
+register_watched_table("twin_members", "relationship", "twin_set_id")
+register_watched_table("cultural_backgrounds", "person")
+register_watched_table("person_backgrounds", "person", "person_id")
+register_watched_table("households", "relationship")
+register_watched_table("household_members", "relationship", "household_id")
 
 
 def _now_sql() -> str:

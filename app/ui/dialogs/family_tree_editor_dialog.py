@@ -42,6 +42,7 @@ from app.services.family_service import (
     validate_family_code,
 )
 from app.services.family_tree_service import FamilyTreeService
+from app.ui.dialogs.family_tree_editor_context import EVENT_ROW, EditorContextMixin
 from app.ui.i18n import t
 from app.ui.widgets.person_search_select import PersonSearchSelect
 
@@ -340,7 +341,7 @@ class MarriagePeriodDialog(QDialog):
         return self._place_edit.text().strip()
 
 
-class FamilyTreeEditorDialog(QDialog):
+class FamilyTreeEditorDialog(EditorContextMixin, QDialog):
     """Edit one person's relationships and family-tree membership."""
 
     relationships_changed = Signal()
@@ -402,6 +403,11 @@ class FamilyTreeEditorDialog(QDialog):
         self._remove_btn = QPushButton(t("ft_remove_selected"))
         self._remove_btn.clicked.connect(self._on_remove)
         layout.addWidget(self._remove_btn)
+
+        self._links_btn = QPushButton(t("pl_menu"))
+        self._links_btn.clicked.connect(self._on_links)
+        layout.addWidget(self._links_btn)
+        self._build_context_section(layout)
 
         line2 = QFrame()
         line2.setFrameShape(QFrame.HLine)
@@ -469,6 +475,7 @@ class FamilyTreeEditorDialog(QDialog):
             placeholder.setFlags(placeholder.flags() & ~ _SELECTABLE)
             self._rel_list.addItem(placeholder)
             self._remove_btn.setEnabled(False)
+            self._context_rows()
             return
 
         self._remove_btn.setEnabled(True)
@@ -485,6 +492,7 @@ class FamilyTreeEditorDialog(QDialog):
             item = QListWidgetItem(text)
             item.setData(_ROLE_DATA, (role, pid))
             self._rel_list.addItem(item)
+        self._context_rows()
 
     # ------------------------------------------------------------------
     # Actions
@@ -520,6 +528,9 @@ class FamilyTreeEditorDialog(QDialog):
         if not data:
             return
         role, other_id = data
+        if role == EVENT_ROW:
+            self._delete_event(other_id)
+            return
         with session_scope() as session:
             fam = FamilyService(session)
             if role == REL_PARENT_CHILD_PARENT:
@@ -537,6 +548,9 @@ class FamilyTreeEditorDialog(QDialog):
         if not data:
             return
         role, other_id = data
+        if role == EVENT_ROW:
+            self._edit_event(other_id)
+            return
         if role in (REL_PARENT_CHILD_PARENT, REL_PARENT_CHILD_CHILD):
             self._edit_parent_kind(role, other_id)
             return
@@ -562,6 +576,7 @@ class FamilyTreeEditorDialog(QDialog):
         dialog = CoupleDetailsDialog(
             self._person_name, spouse_name, start, end, place, status,
             _pair(mine), _pair(theirs), parent=self,
+            subject_id=self._person_id, spouse_id=other_id,
         )
         if dialog.exec() != QDialog.Accepted:
             return
@@ -576,6 +591,12 @@ class FamilyTreeEditorDialog(QDialog):
             fam.set_marriage_order(other_id, self._person_id, dialog.spouse_order())
         self._reload()
         self.relationships_changed.emit()
+
+    def _on_links(self) -> None:
+        from app.ui.dialogs.person_links_dialog import edit_person_links
+
+        if edit_person_links(self._person_id, parent=self):
+            self.relationships_changed.emit()
 
     def _edit_parent_kind(self, role: str, other_id: int) -> None:
         from app.ui.dialogs.relationship_details_dialogs import ParentKindDialog

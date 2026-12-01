@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLineF, Qt
+from PySide6.QtGui import QColor, QPen
+from PySide6.QtWidgets import QApplication, QGraphicsLineItem, QGraphicsView
 
 # Drag payload: the person id as ASCII digits.
 PERSON_MIME = "application/x-facelocal-person-id"
@@ -86,9 +88,78 @@ class _InteractionMixin:
         pid = self._pid_at(event.position().toPoint())
         if pid is not None:
             self.person_selected.emit(pid)
+            if event.button() == Qt.LeftButton:
+                # Drag from a person draws a link line instead of panning.
+                self._link_src = pid
+                self._link_origin = pos
+                self.setDragMode(QGraphicsView.NoDrag)
         super().mousePressEvent(event)
 
+    # --- drag to connect (add-genogram-emotional-lines) -----------------
+
+    def _person_center(self, pid: int):
+        group = self._node_items[pid]
+        return (group.x() + self.BOX_W / 2, group.y() + self._box_h.get(pid, self.BOX_H) / 2)
+
+    def _update_rubber(self, pos) -> None:
+        cx, cy = self._person_center(self._link_src)
+        end = self.mapToScene(pos)
+        if self._rubber is None:
+            self._rubber = QGraphicsLineItem()
+            pen = QPen(QColor("#e67e22"))
+            pen.setWidthF(2.0)
+            pen.setStyle(Qt.DashLine)
+            self._rubber.setPen(pen)
+            self._rubber.setZValue(50)
+            self._scene.addItem(self._rubber)
+        self._rubber.setLine(QLineF(cx, cy, end.x(), end.y()))
+        target = self._pid_at(pos)
+        self._highlight_link_target(target if target != self._link_src else None)
+
+    def _highlight_link_target(self, target) -> None:  # noqa: ANN001
+        if target == self._link_target:
+            return
+        if self._link_target is not None and self._link_target in self._rect_items:
+            self._rect_items[self._link_target].setPen(
+                self._pen_for(self._link_target, self._node_borders.get(self._link_target))
+            )
+        self._link_target = target
+        if target is not None and target in self._rect_items:
+            pen = QPen(QColor("#e67e22"))
+            pen.setWidth(3)
+            self._rect_items[target].setPen(pen)
+
+    def cancel_link_drag(self) -> None:
+        self._highlight_link_target(None)
+        if self._rubber is not None:
+            self._scene.removeItem(self._rubber)
+            self._rubber = None
+        self._link_src = None
+        self._link_origin = None
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+
+    def mouseReleaseEvent(self, event) -> None:
+        src, rubber = self._link_src, self._rubber
+        if src is not None and rubber is not None and event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            target = self._pid_at(pos)
+            self.cancel_link_drag()
+            event.accept()
+            if target is not None and target != src:
+                self.link_requested.emit(src, target, self.mapToGlobal(pos))
+            return
+        if src is not None:
+            self.cancel_link_drag()
+        super().mouseReleaseEvent(event)
+
     def mouseMoveEvent(self, event) -> None:
+        if self._link_src is not None and event.buttons() & Qt.LeftButton:
+            pos = event.position().toPoint()
+            moved = (pos - self._link_origin).manhattanLength()
+            if self._rubber is not None or moved >= QApplication.startDragDistance():
+                self._update_rubber(pos)
+            event.accept()
+            return
         super().mouseMoveEvent(event)
         if event.buttons() != Qt.NoButton:
             return
@@ -124,6 +195,9 @@ class _InteractionMixin:
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
+        if key == Qt.Key_Escape and self._link_src is not None:
+            self.cancel_link_drag()
+            return
         if key in (Qt.Key_Plus, Qt.Key_Equal):
             self.zoom_in()
         elif key in (Qt.Key_Minus, Qt.Key_Underscore):

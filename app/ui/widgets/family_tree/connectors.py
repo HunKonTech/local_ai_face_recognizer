@@ -185,7 +185,10 @@ class _ConnectorsMixin:
             # Horizontal bus split into per-gap segments between the connection
             # points (each child's column + the junction). Segmenting lets a
             # selection highlight only the stretch from one child to the junction.
-            points = sorted(set(child_x.values()) | {drop_x})
+            # Twins hang from one apex point on the bus (add-genogram-family-context).
+            apex_of = self._twin_apexes(graph, children_sorted, child_x)
+            bus_xs = {apex_of[c][0] if c in apex_of else x for c, x in child_x.items()}
+            points = sorted(bus_xs | {drop_x})
             for a, b in zip(points, points[1:]):
                 item = self._add_line_path([(a, bus_y), (b, bus_y)])
                 self._connector_items.append(
@@ -205,6 +208,8 @@ class _ConnectorsMixin:
                 for lane, kind in enumerate(lanes):
                     shift = (lane - (len(lanes) - 1) / 2) * 5.0
                     p0, p1 = (cx + shift, bus_y), (cx + shift, cy)
+                    if child_id in apex_of:
+                        p0 = (apex_of[child_id][0] + shift, bus_y)
                     spec = parent_spec(kind)
                     item = self._add_line_path([p0, p1])
                     item.setPen(make_pen(spec, _LINE))
@@ -212,10 +217,133 @@ class _ConnectorsMixin:
                         {"item": item, "kind": "group", "group": gidx,
                          "role": "childdrop", "child": child_id, "spec": spec}
                     )
+                    if child_id in apex_of:
+                        self._twin_bus_y[child_id] = bus_y
                     if spec.has_middle_marks or spec.companion is not None:
                         self._decor_items.extend(
                             add_decorations(self._scene, spec, p0, p1, _LINE)
                         )
+
+        self._draw_twin_marks(positions)
+
+    # --- twins (add-genogram-family-context) ----------------------------
+
+    def _twin_apexes(self, graph, children, child_x) -> dict:
+        """``child -> (apex_x, set_id, kind)`` for visible twin sets of one family."""
+        if not self._options.show_twins:
+            return {}
+        twins = getattr(graph, "twins", None) or {}
+        sets: dict[int, list[int]] = defaultdict(list)
+        for c in children:
+            if c in twins:
+                sets[twins[c][0]].append(c)
+        out = {}
+        for set_id, members in sets.items():
+            if len(members) < 2:
+                continue
+            apex = sum(child_x[m] for m in members) / len(members)
+            kind = twins[members[0]][1]
+            for m in members:
+                out[m] = (apex, set_id, kind)
+            self._twin_groups.append((apex, kind, sorted(members, key=lambda m: child_x[m])))
+        return out
+
+    def _draw_twin_marks(self, positions) -> None:
+        """Identical: bar between the twin lines; unknown: "?" at the apex."""
+        for apex, kind, members in self._twin_groups:
+            if kind == "fraternal" or len(members) < 2:
+                continue
+            first, last = members[0], members[-1]
+            fx, fy = positions[first][0] + self.BOX_W / 2, positions[first][1]
+            lx, ly = positions[last][0] + self.BOX_W / 2, positions[last][1]
+            bus_y = self._twin_bus_y.get(first)
+            if bus_y is None:
+                continue
+            t = 0.45
+            ax = apex
+            p_left = (ax + (fx - ax) * t, bus_y + (fy - bus_y) * t)
+            p_right = (ax + (lx - ax) * t, bus_y + (ly - bus_y) * t)
+            if kind == "identical":
+                item = self._add_line_path([p_left, p_right])
+                self._twin_items.append(item)
+            else:
+                label = QGraphicsSimpleTextItem("?")
+                font = label.font()
+                font.setPointSize(9)
+                font.setBold(True)
+                label.setFont(font)
+                r = label.boundingRect()
+                label.setPos(ax - r.width() / 2, bus_y + 2)
+                label.setZValue(3)
+                self._scene.addItem(label)
+                self._twin_items.append(label)
+
+    # --- emotional overlay (add-genogram-emotional-lines) ---------------
+
+    def _rect_of(self, pid: int, positions) -> tuple[float, float, float, float]:
+        x, y = positions[pid]
+        return x, y, self.BOX_W, self._box_h.get(pid, self.BOX_H)
+
+    @staticmethod
+    def _clip_to_rect(cx, cy, tx, ty, rect) -> tuple[float, float]:
+        """Point where the ray centre -> target leaves *rect*."""
+        x, y, w, h = rect
+        dx, dy = tx - cx, ty - cy
+        if dx == 0 and dy == 0:
+            return cx, cy
+        scale = min(
+            (w / 2) / abs(dx) if dx else float("inf"),
+            (h / 2) / abs(dy) if dy else float("inf"),
+        )
+        return cx + dx * scale, cy + dy * scale
+
+    def _draw_emotional_lines(self, graph, positions) -> None:
+        from app.services.tree_view_service import emotional_edges
+        from app.ui.widgets.family_tree.emotional_styles import EMOTIONAL_LINES, emotional_items
+
+        self._emotional_items = []
+        self._drawn_emotional = set()
+        o = self._options
+        edges = emotional_edges(
+            graph, o.emotional_mode, o.emotional_filter, o.at_year, set(positions)
+        )
+        by_pair: dict[frozenset, list] = defaultdict(list)
+        for e in edges:
+            by_pair[frozenset((e.person_a_id, e.person_b_id))].append(e)
+        for pair_edges in by_pair.values():
+            n = len(pair_edges)
+            for k, e in enumerate(pair_edges):
+                spec = EMOTIONAL_LINES.get(e.subtype)
+                if spec is None:
+                    continue
+                ra, rb = self._rect_of(e.person_a_id, positions), self._rect_of(e.person_b_id, positions)
+                ca = (ra[0] + ra[2] / 2, ra[1] + ra[3] / 2)
+                cb = (rb[0] + rb[2] / 2, rb[1] + rb[3] / 2)
+                p0 = self._clip_to_rect(*ca, *cb, ra)
+                p1 = self._clip_to_rect(*cb, *ca, rb)
+                bend = (k - (n - 1) / 2) * 14.0
+                if e.person_a_id > e.person_b_id:  # same side for both directions
+                    bend = -bend
+                self._drawn_emotional.add(e.subtype)
+                for item in emotional_items(spec, p0, p1, bend=bend):
+
+                    self._scene.addItem(item)
+                    self._emotional_items.append(item)
+
+    def _acquaintance_tooltip(self, graph, a: int, b: int) -> str:
+        from app.ui.i18n import current_language, t
+
+        entries = (getattr(graph, "acquaintances", None) or {}).get(tuple(sorted((a, b))), [])
+        names = getattr(graph, "context_names", None) or {}
+        lang = current_language()
+        lines = []
+        for code, start, end in entries:
+            label = names.get(code, (code, code))[1 if lang == "hu" else 0] if code else t(
+                "acq_tooltip_none")
+            line = f"{label} ({start or ''}–{end or ''})" if (start or end) else label
+            if line not in lines:
+                lines.append(line)
+        return chr(10).join(lines)
 
     def _draw_friend_lines(self, graph, positions) -> None:
         """Dashed friend -> anchor links (excluded from lineage recolouring).
@@ -251,6 +379,9 @@ class _ConnectorsMixin:
             pen.setStyle(Qt.DashLine)
             item.setPen(pen)
             item.setZValue(-4)
+            tip = self._acquaintance_tooltip(graph, friend, anchor)
+            if tip:
+                item.setToolTip(tip)
             self._friend_items.append(item)
 
     def _add_edge_label(self, cx: float, cy: float, text: str) -> None:

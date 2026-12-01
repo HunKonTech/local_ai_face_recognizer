@@ -353,3 +353,54 @@ def test_index_person_deleted_since_save(db):
         s.delete(s.get(Person, b))
     with session_scope() as s:
         assert TreeViewService(s).load(vid).index_person_id is None
+
+
+def test_emotional_options_round_trip(db):
+    from app.services.tree_view_service import render_options_for
+
+    with session_scope() as s:
+        (a,) = _people(s, ("A", "C1", None))
+        st = TreeViewState(root=RootRef(a), emotional_mode="filter",
+                           emotional_filter={"positive"}, at_year=1995)
+        svc = TreeViewService(s)
+        loaded = svc.load(svc.save("Emo", st).id)
+        assert (loaded.emotional_mode, loaded.emotional_filter, loaded.at_year) == (
+            "filter", {"positive"}, 1995)
+        assert render_options_for(loaded).emotional_filter == frozenset({"positive"})
+    old = TreeViewState.from_json({"root": {"personId": 1}})
+    assert old.emotional_mode == "off" and old.at_year is None
+    assert TreeViewState.from_json({"emotionalMode": "x", "atYear": "abc"}).at_year is None
+
+
+def test_health_options_round_trip_and_no_health_data_in_json(db):
+    import json
+
+    from app.services.health_service import HealthService, PersonConditionInfo
+
+    with session_scope() as s:
+        (a,) = _people(s, ("A", "C1", None))
+        HealthService(s).set_person_conditions(a, [PersonConditionInfo("cardiac", "suspected", "1999")])
+        st = TreeViewState(root=RootRef(a), show_health=True, health_style="quadrants",
+                           show_legend=True)
+        svc = TreeViewService(s)
+        loaded = svc.load(svc.save("Health", st).id)
+        assert (loaded.show_health, loaded.health_style, loaded.show_legend) == (
+            True, "quadrants", True)
+        doc = json.dumps(svc.export_document("Health", loaded))
+        assert "cardiac" not in doc and "suspected" not in doc and "1999" not in doc
+    old = TreeViewState.from_json({})
+    assert (old.show_health, old.health_style, old.show_legend) == (False, "classic", False)
+
+
+def test_family_context_flags_round_trip(db):
+    with session_scope() as s:
+        (a,) = _people(s, ("A", "C1", None))
+        st = TreeViewState(root=RootRef(a), show_birth_events=True, show_twins=False,
+                           show_backgrounds=True, show_households=True)
+        svc = TreeViewService(s)
+        loaded = svc.load(svc.save("Ctx", st).id)
+        assert (loaded.show_birth_events, loaded.show_twins, loaded.show_backgrounds,
+                loaded.show_households) == (True, False, True, True)
+    old = TreeViewState.from_json({})
+    assert (old.show_birth_events, old.show_twins, old.show_backgrounds,
+            old.show_households) == (False, True, False, False)

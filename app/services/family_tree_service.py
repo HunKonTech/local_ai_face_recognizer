@@ -116,6 +116,21 @@ class FamilyTreeGraph:
     parent_kind: dict[tuple[int, int], str] = field(default_factory=dict)
     spouse_order: dict[int, tuple[int, ...]] = field(default_factory=dict)
     pets: dict[int, tuple["PetNode", ...]] = field(default_factory=dict)
+    # Emotional layer (add-genogram-emotional-lines): links among graph
+    # persons (incl. friend nodes); acquaintance contexts per sorted pair as
+    # (context_code, start, end) tuples (code None = unspecified / from code).
+    emotional: list = field(default_factory=list)
+    acquaintances: dict[tuple[int, int], list] = field(default_factory=dict)
+    context_names: dict[str, tuple[str, str]] = field(default_factory=dict)  # code -> (en, hu)
+    # Health markings: pid -> ((code, colour, area, status), ...); filled only
+    # by FamilyTreeService.attach_health (add-genogram-health-markings).
+    conditions: dict[int, tuple] = field(default_factory=dict)
+    # Family context (add-genogram-family-context): twins always; the other
+    # layers only via FamilyTreeService.attach_family_context.
+    twins: dict[int, tuple[int, str]] = field(default_factory=dict)
+    events: list = field(default_factory=list)
+    backgrounds: dict[int, tuple] = field(default_factory=dict)
+    households: list = field(default_factory=list)
 
     def marriage(
         self, person_id_a: int, person_id_b: int
@@ -723,6 +738,16 @@ class FamilyTreeService:
 
         attach_pets(self._session, graph)
 
+    def attach_family_context(self, graph: FamilyTreeGraph, **layers) -> None:
+        from app.services.family_tree_genogram import attach_family_context
+
+        attach_family_context(self._session, graph, **layers)
+
+    def attach_health(self, graph: FamilyTreeGraph) -> None:
+        from app.services.family_tree_genogram import attach_health
+
+        attach_health(self._session, graph)
+
     def _member_flags(self) -> dict[int, bool]:
         rows = self._session.query(
             Person.id, Person.is_family_tree_member
@@ -785,6 +810,9 @@ class FamilyTreeService:
                 # best face crop so every box shows a photo when one exists.
                 thumbnail_path=person.thumbnail_path or crops.get(pid),
             )
+        from app.services.family_tree_genogram import attach_twins
+
+        attach_twins(self._session, graph)
         return graph
 
     def _attach_friends(self, graph, included: set[int], generations: dict[int, int]) -> None:
@@ -797,14 +825,23 @@ class FamilyTreeService:
         except Exception:  # noqa: BLE001 - friends are optional decoration
             log.exception("Could not derive friend links")
             return
-        graph.friends = {a: tuple(f) for a, f in links.items() if a in included}
+        from app.services.family_tree_genogram import merge_acquaintances
+
+        friends = {a: set(f) for a, f in links.items()}
+        merge_acquaintances(self._session, graph, friends, included)
+        graph.friends = {a: tuple(sorted(f)) for a, f in friends.items() if a in included and f}
         outside: dict[int, int] = {}
         for anchor in sorted(graph.friends):
             for friend in graph.friends[anchor]:
                 if friend not in included and friend not in outside:
                     outside[friend] = generations[anchor]
-        if not outside:
-            return
+        if outside:
+            self._attach_friend_nodes(graph, outside)
+        from app.services.family_tree_genogram import attach_emotional
+
+        attach_emotional(self._session, graph, set(included) | set(graph.friend_nodes))
+
+    def _attach_friend_nodes(self, graph, outside: dict[int, int]) -> None:
         crops = self._representative_crops(set(outside))
         for p in self._session.query(Person).filter(Person.id.in_(list(outside))).all():
             graph.friend_nodes[p.id] = FamilyTreeNode(

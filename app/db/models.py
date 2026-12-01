@@ -2130,3 +2130,7 @@ class ObjectMatchSuggestion(Base):
             f"<ObjectMatchSuggestion object={self.object_id} image={self.image_id} "
             f"score={self.score:.3f} inliers={self.inliers} status={self.status!r}>"
         )
+
+
+# Genogram layer tables live in their own module (imported for create_all).
+from app.db import genogram_models  # noqa: E402,F401

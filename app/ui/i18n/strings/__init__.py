@@ -16,6 +16,9 @@ from . import (
     s09_keyboard_shortcuts_settings,
     s10_tree_studio,
     s11_genogram,
+    s12_genogram_links,
+    s13_genogram_health,
+    s14_genogram_context,
 )
 
 _PARTS = (
@@ -30,6 +33,9 @@ _PARTS = (
     s09_keyboard_shortcuts_settings,
     s10_tree_studio,
     s11_genogram,
+    s12_genogram_links,
+    s13_genogram_health,
+    s14_genogram_context,
 )
 
 
