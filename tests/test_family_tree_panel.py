@@ -477,3 +477,57 @@ def test_genogram_options_persist_in_face_local(db, qtbot, monkeypatch, tmp_path
     assert not opts.show_gender_identity
     again._set_index_person(None)
     assert FamilyTreePanel()._render_opts.index_person_id is None
+
+
+def test_emotional_options_persist_in_face_local(db, qtbot, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    import app.app_settings as app_settings
+
+    ini = str(tmp_path / "e.ini")
+    monkeypatch.setattr(app_settings, "app_qsettings", lambda: QSettings(ini, QSettings.IniFormat))
+    panel = FamilyTreePanel()
+    qtbot.addWidget(panel)
+    panel._emotional_combo.setCurrentIndex(panel._emotional_combo.findData("all"))
+    panel._on_emotional_mode()
+    panel._year_spin.setValue(1980)
+    panel._on_year_changed()
+    again = FamilyTreePanel()
+    qtbot.addWidget(again)
+    opts = again._tree.render_options()
+    assert opts.emotional_mode == "all" and opts.at_year == 1980
+    assert again._emotional_combo.currentData() == "all"
+
+
+def test_health_options_persist_in_face_local(db, qtbot, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    import app.app_settings as app_settings
+
+    ini = str(tmp_path / "h.ini")
+    monkeypatch.setattr(app_settings, "app_qsettings", lambda: QSettings(ini, QSettings.IniFormat))
+    panel = FamilyTreePanel()
+    qtbot.addWidget(panel)
+    panel._health_check.setChecked(True)
+    panel._health_style_combo.setCurrentIndex(panel._health_style_combo.findData("quadrants"))
+    panel._legend_check.setChecked(True)
+    again = FamilyTreePanel()
+    qtbot.addWidget(again)
+    o = again._tree.render_options()
+    assert o.show_health and o.health_style == "quadrants" and o.show_legend
+
+
+def test_family_context_flags_persist_in_face_local(db, qtbot, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings
+
+    import app.app_settings as app_settings
+
+    ini = str(tmp_path / "c.ini")
+    monkeypatch.setattr(app_settings, "app_qsettings", lambda: QSettings(ini, QSettings.IniFormat))
+    panel = FamilyTreePanel()
+    qtbot.addWidget(panel)
+    assert panel._context_checks["show_twins"].isChecked()
+    panel._context_checks["show_backgrounds"].setChecked(True)
+    again = FamilyTreePanel()
+    qtbot.addWidget(again)
+    assert again._tree.render_options().show_backgrounds

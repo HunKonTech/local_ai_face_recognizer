@@ -1,0 +1,90 @@
+"""Birth events, twins, backgrounds, households (add-genogram-family-context)."""
+
+STRINGS = {
+    # --- view options ---
+    "ft_show_birth_events":     {"en": "Birth events", "hu": "Születési események"},
+    "ft_show_birth_events_tip": {"en": "Pregnancies, miscarriages, abortions, stillbirths (sensitive)",
+                                 "hu": "Terhesség, vetélés, abortusz, halvaszületés (érzékeny)"},
+    "ft_show_twins":            {"en": "Twins", "hu": "Ikrek"},
+    "ft_show_twins_tip":        {"en": "Draw twins from one point", "hu": "Ikrek egy pontból induló vonallal"},
+    "ft_show_backgrounds":      {"en": "Backgrounds", "hu": "Háttér"},
+    "ft_show_backgrounds_tip":  {"en": "Cultural background patterns", "hu": "Kulturális háttér mintái"},
+    "ft_show_households":       {"en": "Households", "hu": "Háztartások"},
+    "ft_show_households_tip":   {"en": "Frame the members of each household",
+                                 "hu": "Az együtt élők bekeretezése"},
+
+    # --- outcomes / kinds / patterns ---
+    "po_pregnancy":   {"en": "Pregnancy", "hu": "Terhesség"},
+    "po_miscarriage": {"en": "Miscarriage", "hu": "Vetélés"},
+    "po_abortion":    {"en": "Abortion", "hu": "Abortusz"},
+    "po_stillbirth":  {"en": "Stillbirth", "hu": "Halvaszületés"},
+    "tw_fraternal":   {"en": "Fraternal twins", "hu": "Kétpetéjű ikrek"},
+    "tw_identical":   {"en": "Identical twins", "hu": "Egypetéjű ikrek"},
+    "tw_unknown":     {"en": "Twins (unknown)", "hu": "Ikrek (ismeretlen)"},
+    "bp_horizontal":     {"en": "Horizontal", "hu": "Vízszintes"},
+    "bp_vertical":       {"en": "Vertical", "hu": "Függőleges"},
+    "bp_diagonal_right": {"en": "Diagonal right", "hu": "Átlós J"},
+    "bp_diagonal_left":  {"en": "Diagonal left", "hu": "Átlós B"},
+    "bp_grid":           {"en": "Grid", "hu": "Rács"},
+    "bp_dots":           {"en": "Dots", "hu": "Pontok"},
+    "bp_waves":          {"en": "Waves", "hu": "Hullámok"},
+    "bp_braid":          {"en": "Braid", "hu": "Fonat"},
+    "bp_checkerboard":   {"en": "Checkerboard", "hu": "Sakktábla"},
+
+    # --- birth event dialog ---
+    "be_title":         {"en": "Birth event", "hu": "Születési esemény"},
+    "be_add":           {"en": "Add birth event…", "hu": "Születési esemény hozzáadása…"},
+    "be_list":          {"en": "Birth events", "hu": "Születési események"},
+    "be_outcome":       {"en": "Outcome", "hu": "Kimenet"},
+    "be_mother":        {"en": "Mother", "hu": "Anya"},
+    "be_father":        {"en": "Father", "hu": "Apa"},
+    "be_date":          {"en": "Date", "hu": "Dátum"},
+    "be_sex":           {"en": "Sex", "hu": "Nem"},
+    "be_weeks":         {"en": "Gestation weeks", "hu": "Terhességi hét"},
+    "be_person":        {"en": "Linked person", "hu": "Kapcsolt személy"},
+    "be_none":          {"en": "—", "hu": "—"},
+    "be_error":         {"en": "Cannot save", "hu": "Nem menthető"},
+
+    # --- twins ---
+    "tw_title":         {"en": "Twins", "hu": "Ikrek"},
+    "tw_menu":          {"en": "Twins…", "hu": "Ikrek…"},
+    "tw_kind":          {"en": "Kind", "hu": "Fajta"},
+    "tw_members":       {"en": "Twin siblings", "hu": "Ikertestvérek"},
+    "tw_no_parent":     {"en": "The selected persons have no common parent. Save anyway?",
+                         "hu": "A kiválasztott személyeknek nincs közös szülője. Mégis mented?"},
+    "tw_suggest":       {"en": "{names} was born on the same day. Mark as twins?",
+                         "hu": "{names} ugyanazon a napon született. Ikreknek jelölöd?"},
+    "tw_suggest_btn":   {"en": "Mark as twins", "hu": "Ikreknek jelölés"},
+    "tw_remove":        {"en": "Not twins", "hu": "Nem ikrek"},
+
+    # --- backgrounds ---
+    "bg_section":       {"en": "Cultural background", "hu": "Kulturális háttér"},
+    "bg_manage":        {"en": "Manage backgrounds…", "hu": "Hátterek kezelése…"},
+    "bg_catalog_title": {"en": "Cultural backgrounds", "hu": "Kulturális hátterek"},
+    "bg_name":          {"en": "Name", "hu": "Név"},
+    "bg_pattern":       {"en": "Pattern", "hu": "Minta"},
+    "bg_color":         {"en": "Colour…", "hu": "Szín…"},
+    "bg_add":           {"en": "Add", "hu": "Hozzáadás"},
+    "bg_save":          {"en": "Save", "hu": "Mentés"},
+    "bg_delete":        {"en": "Delete", "hu": "Törlés"},
+    "bg_error":         {"en": "Cannot change", "hu": "Nem módosítható"},
+
+    # --- households ---
+    "hh_menu":          {"en": "Households…", "hu": "Háztartások…"},
+    "hh_title":         {"en": "Households of {name}", "hu": "{name} háztartásai"},
+    "hh_edit_title":    {"en": "Household", "hu": "Háztartás"},
+    "hh_name":          {"en": "Name", "hu": "Név"},
+    "hh_place":         {"en": "Place", "hu": "Hely"},
+    "hh_members":       {"en": "Members", "hu": "Tagok"},
+    "hh_add_member":    {"en": "Add member…", "hu": "Tag hozzáadása…"},
+    "hh_remove_member": {"en": "Remove member", "hu": "Tag eltávolítása"},
+    "hh_from":          {"en": "From", "hu": "Ettől"},
+    "hh_until":         {"en": "Until", "hu": "Eddig"},
+    "hh_note":          {"en": "Note", "hu": "Megjegyzés"},
+    "hh_unnamed":       {"en": "Household", "hu": "Háztartás"},
+
+    # --- export / legend ---
+    "ts_export_birth_events": {"en": "Include birth events", "hu": "Születési eseményekkel"},
+    "lg_context":       {"en": "Family context", "hu": "Családi háttér"},
+    "lg_household":     {"en": "Household", "hu": "Háztartás"},
+}

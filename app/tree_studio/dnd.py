@@ -15,13 +15,13 @@ from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
 
 from app.db.database import session_scope
 from app.db.models import Person
-from app.services.family_service import FamilyService
+from app.services.relationship_actions import create_relationship
 from app.services.tree_view_service import RootRef, reveal
 from app.ui.i18n import t
 
 log = logging.getLogger(__name__)
 
-RELATIONS = ("parent", "child", "spouse", "sibling")
+RELATIONS = ("parent", "child", "spouse", "sibling", "acquaintance")
 
 
 class DropMixin:
@@ -81,28 +81,34 @@ class DropMixin:
 
     def create_relationship(self, pid: int, target: int, relation: str) -> bool:
         """Write *pid* ↔ *target* in the shared DB (``pid`` is the new person)."""
+        if relation == "acquaintance":
+            return self._create_acquaintance(target, pid)
         try:
             with session_scope() as session:
-                fam = FamilyService(session)
-                if relation == "parent":
-                    fam.add_parent_child(pid, target)
-                elif relation == "child":
-                    fam.add_parent_child(target, pid)
-                elif relation == "spouse":
-                    fam.add_spouse(target, pid)
-                elif relation == "sibling":
+                parents = None
+                if relation == "sibling":
                     parents = self.full_graph.node(target).parent_ids if self.full_graph else ()
-                    if not parents:
-                        raise ValueError("target has no parents")
-                    for parent in parents:
-                        fam.add_parent_child(parent, pid)
-                else:
-                    raise ValueError(relation)
+                create_relationship(session, pid, target, relation, parents=parents)
         except Exception as exc:  # noqa: BLE001
             log.exception("Tree Studio relationship failed")
             QMessageBox.warning(self, t("ts_title"), t("ts_rel_failed", error=str(exc)))
             return False
         log.info("Tree Studio: %s %s of %s", pid, relation, target)
+        return True
+
+    def _create_acquaintance(self, anchor: int, other: int) -> bool:
+        """Acquaintance dialog; afterwards the anchor's acquaintances are shown."""
+        from PySide6.QtWidgets import QDialog
+
+        from app.ui.dialogs.person_links_dialog import AcquaintanceDialog
+
+        if AcquaintanceDialog(anchor, other, parent=self).exec() != QDialog.Accepted:
+            return False
+        if self.state.friend_mode == "off":
+            self.state.friend_mode = "selected"
+            self.state.friend_anchors = {anchor}
+        elif self.state.friend_mode == "selected":
+            self.state.friend_anchors.add(anchor)
         return True
 
     def connect_floating(self, pid: int) -> None:

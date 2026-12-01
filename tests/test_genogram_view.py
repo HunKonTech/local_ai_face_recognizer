@@ -172,3 +172,21 @@ def test_genogram_svg_export_has_vector_marks(qtbot, tmp_path):
     assert "Apa" in svg
     png = export_scene(view, tmp_path / "geno.png", scale=1.0)
     assert png.stat().st_size > 0
+
+
+def test_friends_float_without_moving_family(qtbot):
+    from dataclasses import replace
+
+    friend = FamilyTreeNode(50, "Barát", 0)
+    off = _view(qtbot, _graph())
+    g = _graph()
+    g.nodes[50] = replace(friend)
+    g.satellites = {50: P}
+    g.friend_edges = [(50, P)]
+    on = _view(qtbot, g)
+    for pid in (P, M, C, S2):
+        assert on._node_items[pid].pos() == off._node_items[pid].pos()
+    fr = on._node_items[50].sceneBoundingRect()
+    for pid in (P, M, C, S2):
+        assert not fr.intersects(on._node_items[pid].sceneBoundingRect())
+    assert on.scene().sceneRect().contains(fr)

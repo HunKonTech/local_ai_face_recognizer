@@ -43,6 +43,15 @@ class ExportMixin:
         form.addRow(t("ts_export_quality"), quality)
         markers = QCheckBox(t("ts_export_markers"))
         form.addRow(markers)
+        legend = QCheckBox(t("ts_export_legend"))
+        legend.setChecked(bool(self.state.show_legend))
+        form.addRow(legend)
+        health = QCheckBox(t("ts_export_health"))
+        health.setChecked(False)  # sensitive: never pre-ticked
+        form.addRow(health)
+        birth = QCheckBox(t("ts_export_birth_events"))
+        birth.setChecked(False)  # sensitive: never pre-ticked
+        form.addRow(birth)
 
         def _sync() -> None:
             is_svg = fmt.currentData() == "svg"
@@ -79,6 +88,8 @@ class ExportMixin:
                 self.tree, path, ext,
                 scale=float(scale.currentData()), quality=quality.value(),
                 show_markers=markers.isChecked(), progress=_on_progress,
+                legend=legend.isChecked(), include_health=health.isChecked(),
+                include_birth_events=birth.isChecked(),
             )
         except Exception as exc:  # noqa: BLE001
             log.exception("Tree Studio export failed")

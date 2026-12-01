@@ -69,6 +69,21 @@ class TreeViewState:
     index_person_id: Optional[int] = None
     show_gender_identity: bool = False
     show_pets: bool = False
+    # Emotional layer (add-genogram-emotional-lines): "off" | "all" | "filter"
+    # (filter = group names or type codes in emotional_filter); at_year limits
+    # dated layers to one year.
+    emotional_mode: str = "off"
+    emotional_filter: set[str] = field(default_factory=set)
+    at_year: Optional[int] = None
+    # Health layer and legend (add-genogram-health-markings).
+    show_health: bool = False
+    health_style: str = "classic"
+    show_legend: bool = False
+    # Family context layers (add-genogram-family-context).
+    show_birth_events: bool = False
+    show_twins: bool = True
+    show_backgrounds: bool = False
+    show_households: bool = False
 
     # -- per-person field resolution ----------------------------------
 
@@ -122,6 +137,16 @@ class TreeViewState:
             "indexPersonId": self.index_person_id,
             "showGenderIdentity": self.show_gender_identity,
             "showPets": self.show_pets,
+            "emotionalMode": self.emotional_mode,
+            "emotionalFilter": sorted(self.emotional_filter),
+            "atYear": self.at_year,
+            "showHealth": self.show_health,
+            "healthStyle": self.health_style,
+            "showLegend": self.show_legend,
+            "showBirthEvents": self.show_birth_events,
+            "showTwins": self.show_twins,
+            "showBackgrounds": self.show_backgrounds,
+            "showHouseholds": self.show_households,
         }
 
     @classmethod
@@ -149,6 +174,16 @@ class TreeViewState:
             ),
             show_gender_identity=bool(data.get("showGenderIdentity", False)),
             show_pets=bool(data.get("showPets", False)),
+            emotional_mode=_emotional_mode(data.get("emotionalMode")),
+            emotional_filter={str(x) for x in data.get("emotionalFilter", [])},
+            at_year=_year(data.get("atYear")),
+            show_health=bool(data.get("showHealth", False)),
+            health_style=_health_style(data.get("healthStyle")),
+            show_legend=bool(data.get("showLegend", False)),
+            show_birth_events=bool(data.get("showBirthEvents", False)),
+            show_twins=bool(data.get("showTwins", True)),
+            show_backgrounds=bool(data.get("showBackgrounds", False)),
+            show_households=bool(data.get("showHouseholds", False)),
         )
 
     def referenced_ids(self) -> set[int]:
@@ -199,6 +234,16 @@ class TreeViewState:
             ),
             show_gender_identity=self.show_gender_identity,
             show_pets=self.show_pets,
+            emotional_mode=self.emotional_mode,
+            emotional_filter=set(self.emotional_filter),
+            at_year=self.at_year,
+            show_health=self.show_health,
+            health_style=self.health_style,
+            show_legend=self.show_legend,
+            show_birth_events=self.show_birth_events,
+            show_twins=self.show_twins,
+            show_backgrounds=self.show_backgrounds,
+            show_households=self.show_households,
         )
 
     def drop_unknown(self, existing: set[int]) -> "TreeViewState":
@@ -325,6 +370,78 @@ def _friend_mode(value) -> str:  # noqa: ANN001
     return value if value in FRIEND_MODES else "off"
 
 
+def _year_bounds(value: Optional[str]) -> tuple[Optional[int], Optional[int]]:
+    from app.utils.fuzzy_date import FuzzyDate
+
+    if not (value or "").strip():
+        return None, None
+    fd = FuzzyDate.parse(value)
+    lo = fd.earliest.year if fd.earliest else None
+    hi = fd.latest.year if fd.latest else None
+    return lo, hi
+
+
+def valid_in_year(start: Optional[str], end: Optional[str], year: Optional[int]) -> bool:
+    """True when the period [start, end] contains *year*; open ends are unbounded.
+
+    An unparsable date counts as unknown (open).
+    """
+    if year is None:
+        return True
+    s_lo, s_hi = _year_bounds(start)
+    e_lo, e_hi = _year_bounds(end)
+    begin = s_lo if s_lo is not None else s_hi
+    finish = e_hi if e_hi is not None else e_lo
+    if begin is not None and begin > year:
+        return False
+    if finish is not None and finish < year:
+        return False
+    return True
+
+
+EMOTIONAL_MODES = ("off", "all", "filter")
+
+
+def emotional_codes(mode: str, selection: Iterable[str]) -> set[str]:
+    """Emotional type codes drawn for *mode* / *selection* (groups or codes)."""
+    from app.db.genogram_models import EMOTIONAL_TYPES
+
+    if mode == "all":
+        return set(EMOTIONAL_TYPES)
+    if mode != "filter":
+        return set()
+    chosen = set(selection)
+    return {c for c, (g, _d) in EMOTIONAL_TYPES.items() if c in chosen or g in chosen}
+
+
+def emotional_edges(graph, mode: str, selection: Iterable[str], at_year: Optional[int],
+                    visible: set[int]) -> list:
+    """The emotional links to draw: allowed type, both ends visible, valid in year."""
+    codes = emotional_codes(mode, selection)
+    if not codes:
+        return []
+    return [
+        e for e in (getattr(graph, "emotional", None) or [])
+        if e.subtype in codes and e.person_a_id in visible and e.person_b_id in visible
+        and valid_in_year(e.start_date, e.end_date, at_year)
+    ]
+
+
+def _emotional_mode(value) -> str:  # noqa: ANN001
+    return value if value in EMOTIONAL_MODES else "off"
+
+
+def _year(value) -> Optional[int]:  # noqa: ANN001
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _health_style(value) -> str:  # noqa: ANN001
+    return value if value in ("classic", "quadrants") else "classic"
+
+
 def _style(value) -> str:  # noqa: ANN001
     return value if value in ("boxes", "genogram") else "boxes"
 
@@ -338,6 +455,16 @@ def render_options_for(state: TreeViewState):
         index_person_id=state.index_person_id,
         show_gender_identity=state.show_gender_identity,
         show_pets=state.show_pets,
+        emotional_mode=state.emotional_mode,
+        emotional_filter=frozenset(state.emotional_filter),
+        at_year=state.at_year,
+        show_health=state.show_health,
+        health_style=state.health_style,
+        show_legend=state.show_legend,
+        show_birth_events=state.show_birth_events,
+        show_twins=state.show_twins,
+        show_backgrounds=state.show_backgrounds,
+        show_households=state.show_households,
     )
 
 
@@ -376,6 +503,7 @@ def apply_friends(shown, source, mode: str, anchors_filter=(), hidden=()) -> dic
     shown.friend_edges = []
     shown.satellites = {}
     attach_end: dict[int, int] = {}  # anchor -> last box chained beside it
+    drawn_pairs: set[frozenset] = set()
     for friend in sorted(links):
         anchors = links[friend]
         if friend not in shown.nodes:
@@ -392,8 +520,16 @@ def apply_friends(shown, source, mode: str, anchors_filter=(), hidden=()) -> dic
             shown.satellites[friend] = attach_end.get(first, first)
             attach_end[first] = friend
         for anchor in anchors:
+            pair = frozenset((friend, anchor))
+            if pair in drawn_pairs:  # symmetric acquaintances: one line per pair
+                continue
+            drawn_pairs.add(pair)
             shown.friend_edges.append((friend, anchor))
     return links
+
+
+# Friends and explicit acquaintances share one pipeline (graph.friends holds both).
+apply_acquaintances = apply_friends
 
 
 def filter_graph(graph, keep: set[int]):
@@ -408,6 +544,14 @@ def filter_graph(graph, keep: set[int]):
         friends=dict(getattr(graph, "friends", {}) or {}),
         friend_nodes=dict(getattr(graph, "friend_nodes", {}) or {}),
         couple_status=dict(getattr(graph, "couple_status", {}) or {}),
+        emotional=list(getattr(graph, "emotional", []) or []),
+        acquaintances=dict(getattr(graph, "acquaintances", {}) or {}),
+        context_names=dict(getattr(graph, "context_names", {}) or {}),
+        conditions={p: c for p, c in (getattr(graph, "conditions", {}) or {}).items() if p in keep},
+        twins={p: v for p, v in (getattr(graph, "twins", {}) or {}).items() if p in keep},
+        events=list(getattr(graph, "events", []) or []),
+        backgrounds={p: v for p, v in (getattr(graph, "backgrounds", {}) or {}).items() if p in keep},
+        households=list(getattr(graph, "households", []) or []),
         parent_kind=dict(getattr(graph, "parent_kind", {}) or {}),
         spouse_order={
             pid: tuple(s for s in order if s in keep)

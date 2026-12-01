@@ -81,6 +81,8 @@ def init_db(db_path: Path | str) -> Engine:
 
     # Add columns introduced in later versions to existing databases
     _migrate_add_columns(engine)
+    _seed_genogram_catalogs(engine)
+    _install_genogram_triggers(engine)
 
     # Connections opened before the schema existed lack the change-log
     # triggers; recycle the pool so every later connection installs them.
@@ -101,6 +103,43 @@ def init_db(db_path: Path | str) -> Engine:
 
     log.info("Database ready: %s tables", len(Base.metadata.tables))
     return engine
+
+
+def _install_genogram_triggers(engine: Engine) -> None:
+    """Permanent clean-up triggers for genogram tables (every delete path).
+
+    * a birth event left without mother and father (FK SET NULL) is deleted;
+    * a twin set left with fewer than two members is deleted.
+    """
+    statements = [
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_pregnancy_orphan
+        AFTER UPDATE OF mother_id, father_id ON pregnancies
+        WHEN NEW.mother_id IS NULL AND NEW.father_id IS NULL
+        BEGIN DELETE FROM pregnancies WHERE id = NEW.id; END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_twin_prune
+        AFTER DELETE ON twin_members
+        WHEN (SELECT COUNT(*) FROM twin_members WHERE twin_set_id = OLD.twin_set_id) < 2
+        BEGIN DELETE FROM twin_sets WHERE id = OLD.twin_set_id; END
+        """,
+    ]
+    with engine.connect() as conn:
+        for sql in statements:
+            conn.execute(text(sql))
+        conn.commit()
+
+
+def _seed_genogram_catalogs(engine: Engine) -> None:
+    """Built-in genogram catalog rows (acquaintance contexts, ...); idempotent."""
+    from sqlalchemy.orm import Session
+
+    from app.db.genogram_models import seed_genogram_catalogs
+
+    with Session(engine) as session:
+        seed_genogram_catalogs(session)
+        session.commit()
 
 
 def _migrate_add_columns(engine: Engine) -> None:
@@ -929,6 +968,8 @@ def _migrate_add_indexes(engine: Engine) -> None:
     """Create indexes used by person/image and family queries."""
     statements = [
         "CREATE INDEX IF NOT EXISTS ix_persons_gender ON persons(gender)",
+        # Genogram link tables (add-genogram-emotional-lines).
+        "CREATE INDEX IF NOT EXISTS ix_acq_context ON acquaintance_links(context_code)",
         # Family code validation/uniqueness is soft since the user-editable
         # scheme feature: the editor dialog warns about format problems and
         # duplicate identity codes (FamilyService.ensure_unique_family_code),

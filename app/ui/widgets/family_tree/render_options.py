@@ -25,6 +25,19 @@ class TreeRenderOptions:
     index_person_id: Optional[int] = None
     show_gender_identity: bool = False
     show_pets: bool = False
+    # Emotional layer: "off" | "all" | "filter" (groups / codes in the filter).
+    emotional_mode: str = "off"
+    emotional_filter: frozenset = frozenset()
+    at_year: Optional[int] = None
+    # Health layer (sensitive; off by default) and the on-screen legend.
+    show_health: bool = False
+    health_style: str = "classic"   # "classic" | "quadrants"
+    show_legend: bool = False
+    # Family context (birth events sensitive: off by default; twins on).
+    show_birth_events: bool = False
+    show_twins: bool = True
+    show_backgrounds: bool = False
+    show_households: bool = False
 
     @property
     def is_genogram(self) -> bool:

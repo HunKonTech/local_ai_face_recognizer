@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.db.models import COUPLE_STATUSES, PARENT_KINDS
+from app.db.database import session_scope
+from app.db.models import COUPLE_STATUSES, PARENT_KINDS, Person
 from app.ui.dialogs.family_tree_editor_dialog import MarriagePeriodDialog
 from app.ui.i18n import t
 
@@ -102,6 +103,8 @@ class CoupleDetailsDialog(MarriagePeriodDialog):
         subject_order: tuple[Optional[int], Optional[int]],
         spouse_order: tuple[Optional[int], Optional[int]],
         parent: Optional[QWidget] = None,
+        subject_id: Optional[int] = None,
+        spouse_id: Optional[int] = None,
     ) -> None:
         """*_order* tuples are ``(manual, derived)``."""
         super().__init__(spouse_name, start, end, place, parent=parent)
@@ -114,6 +117,20 @@ class CoupleDetailsDialog(MarriagePeriodDialog):
         self._spouse_order = _OrderRow(*spouse_order)
         form.addRow(t("marriage_order_for", name=spouse_name), self._spouse_order)
         layout.insertLayout(layout.count() - 1, form)
+        self._partners = (subject_id, spouse_id)
+        if subject_id is not None and spouse_id is not None:
+            add_event = QPushButton(t("be_add"))
+            add_event.clicked.connect(self._add_birth_event)
+            layout.insertWidget(layout.count() - 1, add_event)
+
+    def _add_birth_event(self) -> None:
+        from app.ui.dialogs.family_context_dialogs import BirthEventDialog
+
+        a, b = self._partners
+        with session_scope() as s:
+            ga = getattr(s.get(Person, a), "gender", None)
+        mother, father = (b, a) if ga == "male" else (a, b)
+        BirthEventDialog(mother=mother, father=father, parent=self).exec()
 
     def couple_status(self) -> Optional[str]:
         return self._status.currentData()

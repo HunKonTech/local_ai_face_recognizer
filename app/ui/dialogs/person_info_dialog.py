@@ -274,6 +274,17 @@ class PersonInfoDialog(QDialog):
         self._custom_fields = CustomFieldsEditor(self._person_id)
         layout.addWidget(self._custom_fields)
 
+        # Health conditions (sensitive; collapsed by default).
+        from app.ui.widgets.health_conditions_editor import HealthConditionsEditor
+
+        self._health = HealthConditionsEditor(self._person_id)
+        layout.addWidget(self._health)
+
+        from app.ui.widgets.backgrounds_editor import BackgroundsEditor
+
+        self._backgrounds = BackgroundsEditor(self._person_id)
+        layout.addWidget(self._backgrounds)
+
         # --- Family relationships (quick add) ---
         rel_label = QLabel(t("ft_relationships_section"))
         rel_label.setStyleSheet("margin-top: 8px;")
@@ -640,6 +651,12 @@ def save_person_dialog(person_id: int, dlg: PersonInfoDialog, session) -> None:
     from app.services.person_service import PersonService
 
     PersonFieldService(session).apply_changes(person_id, dlg.custom_field_changes())
+    health = getattr(dlg, "_health", None)
+    if health is not None:
+        health.save(session, person_id)
+    backgrounds = getattr(dlg, "_backgrounds", None)
+    if backgrounds is not None:
+        backgrounds.save(session, person_id)
     PersonService(session).update_person(
         person_id,
         gender=dlg.gender(),

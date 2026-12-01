@@ -71,6 +71,7 @@ class TreeStudioWindow(
         self.tree.collapse_toggled.connect(self.toggle_collapse)
         self.tree.ancestors_toggled.connect(self.toggle_ancestors)
         self.tree.person_dropped.connect(self._on_person_dropped)
+        self.tree.link_requested.connect(self._on_link_requested)
 
         self._empty_hint = QLabel()
         self._empty_hint.setWordWrap(True)
@@ -166,6 +167,14 @@ class TreeStudioWindow(
                 )
                 if self.state.show_pets:
                     svc.attach_pets(shown)
+                if self.state.show_health:
+                    svc.attach_health(shown)
+                st = self.state
+                if st.show_birth_events or st.show_backgrounds or st.show_households:
+                    svc.attach_family_context(
+                        shown, events=st.show_birth_events, backgrounds=st.show_backgrounds,
+                        households=st.show_households,
+                    )
                 field_svc = PersonFieldService(session)
                 self._catalog = field_svc.catalog()
                 self._values = field_svc.values_for(shown.nodes)
