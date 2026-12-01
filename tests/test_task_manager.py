@@ -203,6 +203,8 @@ def test_cancel_queued_task(qapp):
 
 def test_auto_cleanup_finished_tasks(qapp, monkeypatch):
     """Finished tasks are removed from history 5 minutes after completion."""
+    # The real setting (Settings -> Task Manager) can switch cleanup off.
+    monkeypatch.setattr("app.tasks.manager._auto_cleanup_enabled", lambda: True)
     mgr = TaskManager(max_concurrent=1)
     task = mgr.submit("work", _noop)
     _finish(mgr, task)
@@ -225,3 +227,14 @@ def test_auto_cleanup_finished_tasks(qapp, monkeypatch):
     )
     mgr._cleanup_expired_tasks()
     assert task2 in mgr._history  # not yet removed
+
+
+def test_auto_cleanup_respects_the_setting(qapp, monkeypatch):
+    """With the setting off, finished tasks stay in history."""
+    monkeypatch.setattr("app.tasks.manager._auto_cleanup_enabled", lambda: False)
+    mgr = TaskManager(max_concurrent=1)
+    task = mgr.submit("work", _noop)
+    _finish(mgr, task)
+    monkeypatch.setattr(task, "finished_at", time.time() - (5 * 60 + 1), raising=False)
+    mgr._cleanup_expired_tasks()
+    assert task in mgr._history

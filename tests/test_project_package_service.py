@@ -226,8 +226,10 @@ def test_external_image_with_windows_path_and_long_name(project, tmp_path):
 def test_export_skips_foreign_windows_path_without_crashing(project, tmp_path):
     """A Windows absolute path with a very long name must be skipped (not
     crash with ENAMETOOLONG) when exporting on macOS/Linux."""
+    # A directory that cannot exist on any machine (on Windows the real archive
+    # on D: would make the file exportable and the test environment-dependent).
     win_path = (
-        "D:\\Családi archiv képek\\Szemesi fényképválogatás\\_Táblák\\"
+        "D:\\__facelocal_no_such_dir_d41d8cd9__\\Szemesi fényképválogatás\\_Táblák\\"
         "Nagy1-1 (62[60]x140[138,5]) A\\Felhasználva\\"
         "193X Szilvay Mária (1883-1966), Szilvay Géza (1920-1992), "
         "Szilvay Mária (Kőmama) (1921-2011)-Balatonöszödi képeslap "
